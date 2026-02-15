@@ -1,0 +1,3474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>U-Store Express - Storage Management</title>
+  <meta name="description" content="Springfield's premier outdoor storage facility for boats, RVs, and trailers. Drive-up access, 24/7 gate entry, flexible month-to-month rentals.">
+  
+  <!-- React & ReactDOM from CDN -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  
+  <!-- Babel Standalone for JSX transformation -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  
+  <!-- QR Code Library -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useCallback, useRef } = React;
+
+
+// ═══════════════════════════════════════════════════════════
+// QR CODE GENERATOR — pure JS, no external dependency
+// Encodes a string into a QR-like dot matrix via canvas
+// ═══════════════════════════════════════════════════════════
+
+// Minimal QR code via a well-known CDN script — we load it once dynamically
+function useQRLib() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (window.qrcode) { setReady(true); return; }
+    const s = document.createElement("script");
+    s.src = "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js";
+    s.onload = () => setReady(true);
+    document.head.appendChild(s);
+  }, []);
+  return ready;
+}
+
+// Renders a QR code into a hidden div, extracts canvas dataURL
+function QRCodeImage({ value, size = 120, fgColor = "#0f1f36", bgColor = "#ffffff" }) {
+  const containerRef = useRef(null);
+  const [dataUrl, setDataUrl] = useState(null);
+  const qrReady = useQRLib();
+
+  useEffect(() => {
+    if (!qrReady || !containerRef.current || !value) return;
+    containerRef.current.innerHTML = "";
+    try {
+      new window.QRCode(containerRef.current, {
+        text: value,
+        width: size,
+        height: size,
+        colorDark: fgColor,
+        colorLight: bgColor,
+        correctLevel: window.QRCode.CorrectLevel.M,
+      });
+      setTimeout(() => {
+        const canvas = containerRef.current?.querySelector("canvas");
+        if (canvas) setDataUrl(canvas.toDataURL("image/png"));
+      }, 80);
+    } catch (e) {
+      console.warn("QR generation failed", e);
+    }
+  }, [qrReady, value, size, fgColor, bgColor]);
+
+  return (
+    <div style={{ position: "relative" }}>
+      <div ref={containerRef} style={{ position: "absolute", opacity: 0, pointerEvents: "none", top: 0, left: 0 }} />
+      {dataUrl
+        ? <img src={dataUrl} width={size} height={size} style={{ display: "block", borderRadius: 6 }} alt="QR Code" />
+        : <div style={{ width: size, height: size, background: "#f3f4f6", borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.7rem", color: "#999" }}>Loading…</div>
+      }
+    </div>
+  );
+}
+
+// ─── Apple Wallet–style pass card ────────────────────────────────────────────
+function WalletPassCard({ customer, gateCode, spotLabels }) {
+  const [dataUrl, setDataUrl] = useState(null);
+  const containerRef = useRef(null);
+  const qrReady = useQRLib();
+  const qrValue = `USTORE:${customer.id}:${gateCode}:${spotLabels.join(",")}`;
+
+  // Generate QR dataURL for embedding in SVG download
+  useEffect(() => {
+    if (!qrReady || !containerRef.current) return;
+    containerRef.current.innerHTML = "";
+    try {
+      new window.QRCode(containerRef.current, {
+        text: qrValue, width: 90, height: 90,
+        colorDark: "#0f1f36", colorLight: "#ffffff",
+        correctLevel: window.QRCode.CorrectLevel.M,
+      });
+      setTimeout(() => {
+        const canvas = containerRef.current?.querySelector("canvas");
+        if (canvas) setDataUrl(canvas.toDataURL("image/png"));
+      }, 80);
+    } catch (e) {}
+  }, [qrReady, qrValue]);
+
+  const handleDownload = () => {
+    // Build a standalone SVG file that looks like an Apple Wallet pass
+    const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="440" height="270" viewBox="0 0 440 270">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#0f1f36"/>
+      <stop offset="100%" style="stop-color:#1e3a5a"/>
+    </linearGradient>
+    <clipPath id="card"><rect width="440" height="270" rx="18"/></clipPath>
+  </defs>
+  <!-- Card body -->
+  <rect width="440" height="270" rx="18" fill="url(#bg)"/>
+  <!-- Orange accent strip -->
+  <rect x="0" y="0" width="440" height="6" rx="3" fill="#f97316" clip-path="url(#card)"/>
+  <!-- Noise texture overlay -->
+  <rect width="440" height="270" rx="18" fill="rgba(255,255,255,0.02)"/>
+  <!-- Logo text -->
+  <text x="24" y="44" font-family="Arial Black, sans-serif" font-size="20" font-weight="900" fill="#f97316" letter-spacing="3">U-STORE EXPRESS</text>
+  <text x="24" y="62" font-family="Arial, sans-serif" font-size="9" fill="rgba(148,163,184,0.8)" letter-spacing="2">OUTDOOR STORAGE ACCESS PASS</text>
+  <!-- Divider -->
+  <line x1="24" y1="74" x2="416" y2="74" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>
+  <!-- Customer info -->
+  <text x="24" y="98" font-family="Arial, sans-serif" font-size="9" fill="rgba(148,163,184,0.7)" letter-spacing="1.5">ACCOUNT HOLDER</text>
+  <text x="24" y="116" font-family="Arial Black, sans-serif" font-size="15" font-weight="700" fill="#ffffff">${customer.name}</text>
+  <!-- Spot labels -->
+  <text x="24" y="142" font-family="Arial, sans-serif" font-size="9" fill="rgba(148,163,184,0.7)" letter-spacing="1.5">STORAGE SPOT${spotLabels.length > 1 ? "S" : ""}</text>
+  <text x="24" y="160" font-family="Arial Black, sans-serif" font-size="14" font-weight="700" fill="#f97316">${spotLabels.map(s => "SPOT " + s).join("  ·  ")}</text>
+  <!-- Gate code -->
+  <text x="24" y="192" font-family="Arial, sans-serif" font-size="9" fill="rgba(148,163,184,0.7)" letter-spacing="1.5">GATE ACCESS CODE</text>
+  <text x="24" y="216" font-family="Arial Black, sans-serif" font-size="28" font-weight="900" fill="#ffffff" letter-spacing="8">${gateCode}</text>
+  <!-- QR code area -->
+  <rect x="320" y="86" width="102" height="102" rx="8" fill="white"/>
+  ${dataUrl ? `<image x="326" y="92" width="90" height="90" xlink:href="${dataUrl}"/>` : `<text x="371" y="142" text-anchor="middle" font-size="8" fill="#999">QR Code</text>`}
+  <text x="371" y="202" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" fill="rgba(148,163,184,0.6)">SCAN AT GATE</text>
+  <!-- Bottom bar -->
+  <rect x="0" y="248" width="440" height="22" rx="0" fill="rgba(0,0,0,0.25)" clip-path="url(#card)"/>
+  <text x="24" y="263" font-family="Arial, sans-serif" font-size="8" fill="rgba(148,163,184,0.5)">U-Store Express · Main Street Gate · 24/7 Access</text>
+  <text x="416" y="263" text-anchor="end" font-family="Arial, sans-serif" font-size="8" fill="rgba(148,163,184,0.5)">ustoreexpress.com</text>
+</svg>`;
+    const blob = new Blob([svg], { type: "image/svg+xml" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ustore-express-pass-${customer.name.replace(/\s+/g, "-").toLowerCase()}.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div>
+      {/* Hidden QR generator */}
+      <div ref={containerRef} style={{ position: "absolute", opacity: 0, pointerEvents: "none" }} />
+
+      {/* Visual wallet card */}
+      <div style={{
+        width: 340, maxWidth: "100%",
+        borderRadius: 16,
+        background: "linear-gradient(135deg, #0f1f36 0%, #1e3a5a 100%)",
+        border: "1px solid rgba(249,115,22,0.3)",
+        boxShadow: "0 8px 32px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.05)",
+        overflow: "hidden",
+        fontFamily: "'DM Sans', sans-serif",
+        position: "relative",
+      }}>
+        {/* Orange top strip */}
+        <div style={{ height: 5, background: "linear-gradient(90deg, #f97316, #fb923c)" }} />
+
+        {/* Card body */}
+        <div style={{ padding: "1.1rem 1.25rem" }}>
+          {/* Header row */}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "0.9rem" }}>
+            <div>
+              <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.15rem", letterSpacing: "3px", color: "#f97316" }}>
+                U-STORE EXPRESS
+              </div>
+              <div style={{ fontSize: "0.62rem", color: "rgba(148,163,184,0.7)", letterSpacing: "2px", marginTop: "-2px" }}>
+                OUTDOOR STORAGE ACCESS PASS
+              </div>
+            </div>
+            {/* QR code */}
+            <div style={{ background: "white", padding: 4, borderRadius: 8 }}>
+              <QRCodeImage value={qrValue} size={72} fgColor="#0f1f36" bgColor="#ffffff" />
+            </div>
+          </div>
+
+          <div style={{ height: 1, background: "rgba(255,255,255,0.08)", marginBottom: "0.85rem" }} />
+
+          {/* Customer name */}
+          <div style={{ fontSize: "0.62rem", color: "rgba(148,163,184,0.6)", letterSpacing: "1.5px", textTransform: "uppercase", marginBottom: "0.2rem" }}>Account Holder</div>
+          <div style={{ fontWeight: 700, fontSize: "1rem", color: "#fff", marginBottom: "0.75rem" }}>{customer.name}</div>
+
+          {/* Spots + Gate code row */}
+          <div style={{ display: "flex", gap: "1.5rem", marginBottom: "0.75rem" }}>
+            <div>
+              <div style={{ fontSize: "0.62rem", color: "rgba(148,163,184,0.6)", letterSpacing: "1.5px", textTransform: "uppercase", marginBottom: "0.2rem" }}>
+                Storage Spot{spotLabels.length > 1 ? "s" : ""}
+              </div>
+              <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1rem", letterSpacing: "2px", color: "#f97316" }}>
+                {spotLabels.map(s => `Spot ${s}`).join(" · ")}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "0.62rem", color: "rgba(148,163,184,0.6)", letterSpacing: "1.5px", textTransform: "uppercase", marginBottom: "0.2rem" }}>Gate Code</div>
+              <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.4rem", letterSpacing: "6px", color: "#fff" }}>{gateCode}</div>
+            </div>
+          </div>
+
+          {/* Scan note */}
+          <div style={{ fontSize: "0.62rem", color: "rgba(148,163,184,0.45)", textAlign: "right", marginTop: "0.25rem" }}>
+            Scan QR or enter code at Main Street Gate · 24/7 Access
+          </div>
+        </div>
+
+        {/* Bottom bar */}
+        <div style={{ background: "rgba(0,0,0,0.3)", padding: "0.4rem 1.25rem", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span style={{ fontSize: "0.62rem", color: "rgba(148,163,184,0.4)" }}>U-Store Express</span>
+          <span style={{ fontSize: "0.62rem", color: "rgba(249,115,22,0.5)", letterSpacing: "1px" }}>DIGITAL ACCESS PASS</span>
+        </div>
+      </div>
+
+      {/* Download button */}
+      <button
+        className="btn btn-secondary"
+        onClick={handleDownload}
+        style={{ marginTop: "0.9rem", width: 340, maxWidth: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: "0.5rem" }}
+      >
+        <span>📲</span> Save to Wallet / Download Pass
+      </button>
+    </div>
+  );
+}
+
+
+const styles = `
+  @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --navy: #0a1628;
+    --navy-mid: #112240;
+    --navy-light: #1a3356;
+    --steel: #2a4a6b;
+    --accent: #f97316;
+    --accent-dim: #c2581a;
+    --gold: #f59e0b;
+    --sky: #38bdf8;
+    --green: #22c55e;
+    --red: #ef4444;
+    --text: #e2e8f0;
+    --text-dim: #94a3b8;
+    --border: rgba(255,255,255,0.08);
+    --card: rgba(17,34,64,0.9);
+    --glass: rgba(255,255,255,0.04);
+  }
+
+  body { font-family: 'DM Sans', sans-serif; background: var(--navy); color: var(--text); min-height: 100vh; }
+
+  .app { min-height: 100vh; display: flex; flex-direction: column; }
+
+  /* HEADER */
+  .header {
+    background: linear-gradient(135deg, var(--navy-mid), var(--navy));
+    border-bottom: 2px solid var(--accent);
+    padding: 0 2rem;
+    height: 64px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    box-shadow: 0 4px 32px rgba(249,115,22,0.15);
+  }
+
+  .logo {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 2rem;
+    letter-spacing: 3px;
+    background: linear-gradient(135deg, var(--accent), var(--gold));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    user-select: none;
+  }
+
+  .logo span { color: var(--text); -webkit-text-fill-color: var(--text-dim); font-size: 0.9rem; letter-spacing: 1px; font-family: 'DM Sans', sans-serif; display: block; margin-top: -4px; }
+
+  .header-right { display: flex; align-items: center; gap: 1rem; }
+
+  .user-badge {
+    background: var(--glass);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.4rem 1rem;
+    font-size: 0.85rem;
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .user-badge .role {
+    background: var(--accent);
+    color: white;
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.15rem 0.5rem;
+    border-radius: 4px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+
+  .user-badge .role.customer { background: var(--sky); color: var(--navy); }
+
+  /* BUTTONS */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.5rem 1.25rem;
+    border-radius: 8px;
+    font-family: 'DM Sans', sans-serif;
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+    border: none;
+    transition: all 0.15s ease;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .btn-primary { background: var(--accent); color: white; }
+  .btn-primary:hover { background: var(--accent-dim); transform: translateY(-1px); box-shadow: 0 4px 16px rgba(249,115,22,0.35); }
+
+  .btn-secondary { background: var(--glass); border: 1px solid var(--border); color: var(--text); }
+  .btn-secondary:hover { background: var(--navy-light); border-color: rgba(255,255,255,0.15); }
+
+  .btn-danger { background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.3); color: var(--red); }
+  .btn-danger:hover { background: rgba(239,68,68,0.25); }
+
+  .btn-success { background: rgba(34,197,94,0.15); border: 1px solid rgba(34,197,94,0.3); color: var(--green); }
+  .btn-success:hover { background: rgba(34,197,94,0.25); }
+
+  .btn-sm { padding: 0.3rem 0.75rem; font-size: 0.8rem; }
+  .btn-lg { padding: 0.75rem 2rem; font-size: 1rem; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none !important; }
+
+  /* LAYOUT */
+  .main { display: flex; flex: 1; }
+
+  .sidebar {
+    width: 220px;
+    min-height: calc(100vh - 64px);
+    background: var(--navy-mid);
+    border-right: 1px solid var(--border);
+    padding: 1.5rem 0;
+    flex-shrink: 0;
+  }
+
+  .nav-section { margin-bottom: 1.5rem; }
+  .nav-label { font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 2px; color: var(--text-dim); padding: 0 1.25rem; margin-bottom: 0.5rem; }
+
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.65rem 1.25rem;
+    cursor: pointer;
+    color: var(--text-dim);
+    font-size: 0.875rem;
+    transition: all 0.15s;
+    border-left: 3px solid transparent;
+    user-select: none;
+  }
+
+  .nav-item:hover { background: var(--glass); color: var(--text); }
+  .nav-item.active { background: rgba(249,115,22,0.1); color: var(--accent); border-left-color: var(--accent); }
+  .nav-icon { font-size: 1.1rem; width: 20px; text-align: center; }
+
+  .content { flex: 1; padding: 2rem; overflow-y: auto; max-height: calc(100vh - 64px); }
+
+  /* CARDS */
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.5rem;
+    backdrop-filter: blur(10px);
+  }
+
+  .card-title {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 1.4rem;
+    letter-spacing: 2px;
+    color: var(--text);
+    margin-bottom: 1.25rem;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  /* FORMS */
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  .form-grid.cols-3 { grid-template-columns: 1fr 1fr 1fr; }
+  .form-full { grid-column: 1 / -1; }
+
+  .form-group { display: flex; flex-direction: column; gap: 0.4rem; }
+  .form-label { font-size: 0.8rem; font-weight: 500; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; }
+
+  .form-input, .form-select {
+    background: rgba(255,255,255,0.05);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.6rem 0.9rem;
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 0.9rem;
+    transition: border-color 0.15s;
+    width: 100%;
+  }
+
+  .form-input:focus, .form-select:focus { outline: none; border-color: var(--accent); background: rgba(255,255,255,0.07); }
+  .form-select { appearance: none; cursor: pointer; }
+  .form-input::placeholder { color: rgba(148,163,184,0.4); }
+
+  /* TABLES */
+  .table-wrap { overflow-x: auto; border-radius: 12px; border: 1px solid var(--border); }
+
+  table { width: 100%; border-collapse: collapse; }
+  thead { background: var(--navy-light); }
+  thead th { padding: 0.75rem 1rem; text-align: left; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 1.5px; color: var(--text-dim); white-space: nowrap; }
+  tbody tr { border-top: 1px solid var(--border); transition: background 0.1s; }
+  tbody tr:hover { background: var(--glass); }
+  tbody td { padding: 0.75rem 1rem; font-size: 0.875rem; vertical-align: middle; }
+
+  /* BADGES */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.2rem 0.6rem;
+    border-radius: 6px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .badge-green { background: rgba(34,197,94,0.15); color: var(--green); border: 1px solid rgba(34,197,94,0.3); }
+  .badge-red { background: rgba(239,68,68,0.15); color: var(--red); border: 1px solid rgba(239,68,68,0.3); }
+  .badge-yellow { background: rgba(245,158,11,0.15); color: var(--gold); border: 1px solid rgba(245,158,11,0.3); }
+  .badge-sky { background: rgba(56,189,248,0.15); color: var(--sky); border: 1px solid rgba(56,189,248,0.3); }
+
+  /* LOGIN */
+  .login-screen {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, var(--navy) 0%, #0d1f3c 50%, var(--navy) 100%);
+    padding: 2rem;
+  }
+
+  .login-bg-pattern {
+    position: fixed;
+    inset: 0;
+    background-image: repeating-linear-gradient(45deg, rgba(249,115,22,0.03) 0, rgba(249,115,22,0.03) 1px, transparent 0, transparent 50%);
+    background-size: 30px 30px;
+    pointer-events: none;
+  }
+
+  .login-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 3rem;
+    width: 100%;
+    max-width: 440px;
+    position: relative;
+    box-shadow: 0 32px 64px rgba(0,0,0,0.5);
+  }
+
+  .login-logo {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 3rem;
+    letter-spacing: 4px;
+    background: linear-gradient(135deg, var(--accent), var(--gold));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    text-align: center;
+    margin-bottom: 0.25rem;
+  }
+
+  .login-subtitle { text-align: center; color: var(--text-dim); font-size: 0.875rem; margin-bottom: 2.5rem; letter-spacing: 1px; }
+
+  .tab-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 4px;
+    margin-bottom: 2rem;
+  }
+
+  .tab-switch button {
+    padding: 0.55rem;
+    border-radius: 7px;
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+    border: none;
+    transition: all 0.15s;
+    background: transparent;
+    color: var(--text-dim);
+    font-family: 'DM Sans', sans-serif;
+  }
+
+  .tab-switch button.active { background: var(--accent); color: white; }
+
+  .form-actions { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1.5rem; }
+  .form-actions .btn { justify-content: center; width: 100%; }
+
+  .error-msg {
+    background: rgba(239,68,68,0.1);
+    border: 1px solid rgba(239,68,68,0.25);
+    color: var(--red);
+    padding: 0.6rem 0.9rem;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    margin-top: 0.5rem;
+  }
+
+  /* STORAGE LOT MAP */
+  .lot-container {
+    background: #0f2337;
+    border: 2px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+    position: relative;
+    user-select: none;
+  }
+
+  .lot-header {
+    background: var(--navy-light);
+    padding: 1rem 1.5rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .lot-legend { display: flex; gap: 1.5rem; align-items: center; }
+
+  .legend-item { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; color: var(--text-dim); }
+  .legend-dot { width: 14px; height: 14px; border-radius: 3px; }
+
+  .lot-svg-wrap { padding: 1.5rem; overflow: auto; }
+
+  .spot-available { fill: rgba(34,197,94,0.15); stroke: rgba(34,197,94,0.5); stroke-width: 1.5; cursor: pointer; transition: all 0.15s; }
+  .spot-available:hover { fill: rgba(34,197,94,0.35); stroke: var(--green); }
+  .spot-occupied { fill: rgba(239,68,68,0.15); stroke: rgba(239,68,68,0.4); stroke-width: 1.5; cursor: not-allowed; }
+  .spot-selected { fill: rgba(249,115,22,0.35); stroke: var(--accent); stroke-width: 2; }
+  .spot-mine { fill: rgba(56,189,248,0.2); stroke: var(--sky); stroke-width: 2; cursor: default; }
+
+  /* CART */
+  .cart-panel {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.25rem;
+    position: sticky;
+    top: 0;
+  }
+
+  /* GATE CONTROL */
+  .gate-status {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 1.5rem;
+    background: var(--glass);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    margin-bottom: 1.5rem;
+  }
+
+  .gate-indicator {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .gate-indicator.open { background: var(--green); box-shadow: 0 0 12px var(--green); animation: pulse 2s infinite; }
+  .gate-indicator.closed { background: var(--red); box-shadow: 0 0 12px var(--red); }
+
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+  /* MODAL */
+  .modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.7);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    padding: 1rem;
+  }
+
+  .modal {
+    background: var(--navy-mid);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 2rem;
+    width: 100%;
+    max-width: 560px;
+    max-height: 90vh;
+    overflow-y: auto;
+    position: relative;
+    box-shadow: 0 32px 64px rgba(0,0,0,0.6);
+  }
+
+  .modal-title {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 1.6rem;
+    letter-spacing: 2px;
+    margin-bottom: 1.5rem;
+    color: var(--accent);
+  }
+
+  .modal-actions { display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 1.5rem; }
+
+  /* RECEIPT */
+  .receipt {
+    background: white;
+    color: #1a1a1a;
+    border-radius: 12px;
+    padding: 2rem;
+    font-family: 'DM Mono', monospace;
+    max-width: 420px;
+    margin: 0 auto;
+  }
+
+  .receipt-header { text-align: center; border-bottom: 2px dashed #ccc; padding-bottom: 1rem; margin-bottom: 1rem; }
+  .receipt-title { font-family: 'Bebas Neue', sans-serif; font-size: 1.8rem; letter-spacing: 3px; color: #f97316; }
+  .receipt-row { display: flex; justify-content: space-between; margin-bottom: 0.4rem; font-size: 0.85rem; }
+  .receipt-total { border-top: 2px dashed #ccc; padding-top: 0.75rem; margin-top: 0.75rem; font-weight: bold; font-size: 1rem; }
+  .receipt-code { text-align: center; margin-top: 1rem; padding: 1rem; background: #f3f4f6; border-radius: 8px; border: 2px dashed #f97316; }
+  .receipt-code-num { font-size: 2.5rem; letter-spacing: 8px; font-weight: bold; color: #f97316; }
+
+  /* STATS */
+  .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem; }
+  .stat-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.25rem 1.5rem;
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+  }
+  .stat-icon { font-size: 2rem; }
+  .stat-value { font-family: 'Bebas Neue', sans-serif; font-size: 2rem; letter-spacing: 2px; color: var(--accent); line-height: 1; }
+  .stat-label { font-size: 0.8rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; margin-top: 0.15rem; }
+
+  /* FILTER BAR */
+  .filter-bar { display: flex; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1.25rem; align-items: center; }
+
+  /* PROFILE FORM */
+  .profile-progress { margin-bottom: 2rem; }
+  .progress-bar-wrap { height: 6px; background: var(--border); border-radius: 99px; overflow: hidden; margin-top: 0.5rem; }
+  .progress-bar-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--gold)); border-radius: 99px; transition: width 0.4s ease; }
+
+  /* RESPONSIVE GRID */
+  .page-grid { display: grid; grid-template-columns: 1fr 320px; gap: 1.5rem; }
+
+  @media (max-width: 900px) {
+    .page-grid { grid-template-columns: 1fr; }
+    .form-grid { grid-template-columns: 1fr; }
+    .form-grid.cols-3 { grid-template-columns: 1fr; }
+    .sidebar { display: none; }
+  }
+`;
+
+// ═══════════════════════════════════════════════════════════
+// CONSTANTS
+// ═══════════════════════════════════════════════════════════
+
+const MONTHLY_RATE = 89;
+
+const ADMIN_USER = {
+  id: "admin",
+  username: "Administrator",
+  password: "0011223344",
+  role: "admin",
+  name: "Administrator",
+};
+
+const SPOT_PRICES = { monthly: MONTHLY_RATE };
+
+function generateGateCode(used = []) {
+  let code;
+  do {
+    code = String(Math.floor(10000 + Math.random() * 90000));
+  } while (used.includes(code));
+  return code;
+}
+
+function formatDate(d) {
+  if (!d) return "—";
+  return new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+function addMonths(dateStr, n = 1) {
+  const d = new Date(dateStr);
+  d.setMonth(d.getMonth() + n);
+  return d.toISOString().split("T")[0];
+}
+
+function today() {
+  return new Date().toISOString().split("T")[0];
+}
+
+function daysBetween(a, b) {
+  return Math.floor((new Date(b) - new Date(a)) / 86400000);
+}
+
+// ═══════════════════════════════════════════════════════════
+// STORAGE
+// ═══════════════════════════════════════════════════════════
+
+function loadState(key, def) {
+  try {
+    const raw = window.localStorage && localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : def;
+  } catch { return def; }
+}
+
+function saveState(key, val) {
+  try {
+    localStorage.setItem(key, JSON.stringify(val));
+  } catch {}
+}
+
+// ═══════════════════════════════════════════════════════════
+// STORAGE LOT SVG LAYOUT — matches real aerial photo exactly
+//
+// Photo layout:
+//   TOP ROW:    spots 1–20  (nose-in from top, full width)
+//   LEFT OUTER: spots 11–18 (horizontal, nose-in from left wall)
+//   LEFT INNER: spots 12–18 (horizontal, second column in)
+//   CTR-LEFT:   spots 21–27 (horizontal, third column — center-left area)
+//   CENTER:     OFFICE BUILDING (large structure, center-right)
+//   RIGHT:      spots 41–47, 50 (horizontal, nose-in from right wall)
+//   BOTTOM ROW: spots 36,39,30 | [GATE] | 35,34,35,36,37,38,30,40,50
+// ═══════════════════════════════════════════════════════════
+
+const SVG_W = 980;
+const SVG_H = 580;
+
+const TW = 43;   // top/bottom spot width
+const TH = 70;   // top/bottom spot height (tall, nose-in vertically)
+const SW = 76;   // side spot width (wide, nose-in horizontally)
+const SH = 38;   // side spot height
+const GAP = 4;
+
+function sp(id, label, x, y, w, h) {
+  return { id: String(id), label: String(label), x, y, w, h };
+}
+
+function buildSpots() {
+  const spots = [];
+
+  // ── TOP ROW: 20 spots, evenly across top ──
+  const topY = 8;
+  const topStep = (SVG_W - 20) / 20;
+  for (let i = 0; i < 20; i++) {
+    const x = 10 + i * topStep + (topStep - TW) / 2;
+    spots.push(sp(i + 1, i + 1, Math.round(x), topY, TW, TH));
+  }
+
+  // Side columns start below top row + aisle
+  const sideTop = topY + TH + 16;
+  const sideRowH = SH + GAP;
+
+  // ── LEFT OUTER COLUMN (spots 11–18) — flush left wall ──
+  const loX = 8;
+  [11, 12, 13, 14, 15, 16, 17, 18].forEach((num, i) => {
+    spots.push(sp(`LO${num}`, num, loX, sideTop + i * sideRowH, SW, SH));
+  });
+
+  // ── LEFT INNER COLUMN (spots 12–18) — second column ──
+  const liX = loX + SW + 14;
+  [12, 13, 14, 15, 16, 17, 18].forEach((num, i) => {
+    spots.push(sp(`LI${num}`, num, liX, sideTop + i * sideRowH, SW, SH));
+  });
+
+  // ── CENTER-LEFT COLUMN (spots 21–27) — third column ──
+  const clX = liX + SW + 14;
+  [21, 22, 23, 24, 25, 26, 27].forEach((num, i) => {
+    spots.push(sp(`CL${num}`, num, clX, sideTop + i * sideRowH, SW, SH));
+  });
+
+  // ── RIGHT COLUMN (spots 41–47, 50) — flush right wall ──
+  const rX = SVG_W - SW - 8;
+  [41, 42, 43, 44, 45, 46, 47, 50].forEach((num, i) => {
+    spots.push(sp(`R${num}`, num, rX, sideTop + i * sideRowH, SW, SH));
+  });
+
+  // ── BOTTOM ROW ──
+  const botY = SVG_H - TH - 8;
+  const gateX = 140;   // gate opening center-left
+  const gateW = 80;
+
+  // Left cluster: 36, 39, 30  (3 spots before gate)
+  const leftBotDefs = [{ id: "B36", l: 36 }, { id: "B39", l: 39 }, { id: "B30a", l: 30 }];
+  leftBotDefs.forEach((d, i) => {
+    spots.push(sp(d.id, d.l, 10 + i * (TW + GAP), botY, TW, TH));
+  });
+
+  // Right cluster: 35,34,35,36,37,38,30,40,50  (9 spots after gate)
+  const rightBotDefs = [
+    { id: "B35a", l: 35 }, { id: "B34", l: 34 }, { id: "B35b", l: 35 },
+    { id: "B36b", l: 36 }, { id: "B37", l: 37 }, { id: "B38", l: 38 },
+    { id: "B30b", l: 30 }, { id: "B40", l: 40 }, { id: "B50b", l: 50 },
+  ];
+  const rbStart = 10 + leftBotDefs.length * (TW + GAP) + gateW;
+  const rbStep = (SVG_W - rbStart - 10) / rightBotDefs.length;
+  rightBotDefs.forEach((d, i) => {
+    const x = rbStart + i * rbStep + (rbStep - TW) / 2;
+    spots.push(sp(d.id, d.l, Math.round(x), botY, TW, TH));
+  });
+
+  return spots;
+}
+
+const ALL_SPOTS = buildSpots();
+
+// ═══════════════════════════════════════════════════════════
+// SUBCOMPONENTS
+// ═══════════════════════════════════════════════════════════
+
+// ═══════════════════════════════════════════════════════════
+// SHARED LOT SVG COMPONENT — renders the accurate lot map
+// ═══════════════════════════════════════════════════════════
+
+function LotSVG({ spots, occupiedSpots, selectedSpots, mySpots, onSpotClick, rentalsBySpot, customers, adminMode }) {
+  // Office building: center-right of the lot (from photo)
+  // Photo shows it occupying roughly 40-85% width, 28-68% height
+  const officeX = 430;
+  const officeY = 96;
+  const officeW = 330;
+  const officeH = 220;
+
+  return (
+    <svg
+      width={SVG_W}
+      height={SVG_H}
+      viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+      style={{ display: "block", minWidth: SVG_W, fontFamily: "DM Mono, monospace" }}
+    >
+      {/* Lot background — asphalt */}
+      <rect x={0} y={0} width={SVG_W} height={SVG_H} fill="#1c2d3e" rx={6} />
+
+      {/* Lot border */}
+      <rect x={2} y={2} width={SVG_W - 4} height={SVG_H - 4} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth={2} rx={5} />
+
+      {/* Parking lot surface — asphalt */}
+      <rect x={6} y={6} width={SVG_W - 12} height={SVG_H - 12} fill="#2e3f50" rx={4} />
+
+      {/* Drive aisle markings */}
+      <line x1={6} y1={TH + 12} x2={SVG_W - 6} y2={TH + 12} stroke="rgba(255,220,0,0.15)" strokeWidth={1.5} strokeDasharray="12 8" />
+      <line x1={6} y1={SVG_H - TH - 12} x2={SVG_W - 6} y2={SVG_H - TH - 12} stroke="rgba(255,220,0,0.15)" strokeWidth={1.5} strokeDasharray="12 8" />
+
+      {/* Office building */}
+      <rect x={officeX} y={officeY} width={officeW} height={officeH} fill="#1e3a5a" stroke="rgba(56,189,248,0.25)" strokeWidth={2} rx={4} />
+      {/* Office roof shading */}
+      <rect x={officeX + 4} y={officeY + 4} width={officeW - 8} height={officeH - 8} fill="#162e47" rx={3} />
+      {/* Office roof ridge lines */}
+      <line x1={officeX + officeW/2} y1={officeY + 10} x2={officeX + officeW/2} y2={officeY + officeH - 10} stroke="rgba(255,255,255,0.08)" strokeWidth={1} />
+      <line x1={officeX + 10} y1={officeY + officeH/2} x2={officeX + officeW - 10} y2={officeY + officeH/2} stroke="rgba(255,255,255,0.08)" strokeWidth={1} />
+      <text x={officeX + officeW / 2} y={officeY + officeH / 2 - 8} textAnchor="middle" fill="rgba(148,163,184,0.6)" fontSize={22} fontFamily="Bebas Neue, sans-serif" letterSpacing={4}>OFFICE</text>
+      <text x={officeX + officeW / 2} y={officeY + officeH / 2 + 16} textAnchor="middle" fill="rgba(148,163,184,0.35)" fontSize={10} letterSpacing={2}>U-STORE EXPRESS</text>
+
+      {/* Gate entrance at bottom — positioned between left cluster and right cluster */}
+      <rect x={148} y={SVG_H - 20} width={72} height={20} fill="#f97316" opacity={0.85} rx={2} />
+      <text x={184} y={SVG_H - 7} textAnchor="middle" fill="white" fontSize={9} fontWeight="bold" letterSpacing={1}>⬆ GATE</text>
+
+      {/* Main Street label */}
+      <text x={SVG_W / 2} y={SVG_H - 4} textAnchor="middle" fill="rgba(148,163,184,0.4)" fontSize={9} letterSpacing={3}>MAIN STREET</text>
+
+      {/* Render all spots as empty parking stalls */}
+      {spots.map(spot => {
+        const occ = occupiedSpots.has(spot.id);
+        const mine = mySpots ? mySpots.has(spot.id) : false;
+        const sel = selectedSpots ? selectedSpots.has(spot.id) : false;
+
+        const isOccupiedByOther = occ && !mine;
+        const isMine = mine;
+        const isSelected = sel && !mine;
+
+        const cx = spot.x + spot.w / 2;
+        const cy = spot.y + spot.h / 2;
+        const isSide = spot.w > spot.h; // horizontal stall vs vertical stall
+
+        const cursor = isOccupiedByOther ? "not-allowed" : isMine ? "default" : "pointer";
+
+        const rental = adminMode ? rentalsBySpot?.find(r => r.spotId === spot.id) : null;
+        const custName = rental ? customers?.find(c => c.id === rental.customerId)?.name?.split(" ")[0]?.slice(0, 7) : null;
+
+        // Asphalt base color for stall
+        let stallFill = "#2c4158";  // empty stall — dark asphalt
+        let lineColor = "rgba(255,255,255,0.28)";  // painted line color
+        let overlayFill = "none";
+        let overlayOpacity = 0;
+        let numberColor = "rgba(255,255,255,0.55)";
+        let strokeW = 0;
+        let borderColor = "transparent";
+
+        if (isMine) {
+          stallFill = "#0e2f4a";
+          overlayFill = "rgba(56,189,248,0.18)";
+          overlayOpacity = 1;
+          lineColor = "rgba(56,189,248,0.5)";
+          numberColor = "#38bdf8";
+          strokeW = 2;
+          borderColor = "#38bdf8";
+        } else if (isOccupiedByOther) {
+          stallFill = "#2a1f1f";
+          overlayFill = "rgba(239,68,68,0.12)";
+          overlayOpacity = 1;
+          lineColor = "rgba(239,68,68,0.3)";
+          numberColor = "rgba(239,68,68,0.7)";
+          strokeW = 1;
+          borderColor = "rgba(239,68,68,0.4)";
+        } else if (isSelected) {
+          stallFill = "#2a1e0a";
+          overlayFill = "rgba(249,115,22,0.22)";
+          overlayOpacity = 1;
+          lineColor = "rgba(249,115,22,0.6)";
+          numberColor = "#f97316";
+          strokeW = 2;
+          borderColor = "#f97316";
+        }
+
+        return (
+          <g key={spot.id}
+            onClick={() => onSpotClick && !isOccupiedByOther && !isMine && onSpotClick(spot)}
+            style={{ cursor }}>
+
+            {/* Stall base — asphalt */}
+            <rect x={spot.x} y={spot.y} width={spot.w} height={spot.h}
+              fill={stallFill} rx={2} />
+
+            {/* Color overlay for state */}
+            {overlayOpacity > 0 && (
+              <rect x={spot.x} y={spot.y} width={spot.w} height={spot.h}
+                fill={overlayFill} rx={2} />
+            )}
+
+            {/* Painted stall lines — left and right borders (for vertical stalls) or top/bottom (for side stalls) */}
+            {isSide ? (
+              // Horizontal stall: paint top and bottom lines
+              <>
+                <line x1={spot.x} y1={spot.y + 1} x2={spot.x + spot.w} y2={spot.y + 1}
+                  stroke={lineColor} strokeWidth={1.5} />
+                <line x1={spot.x} y1={spot.y + spot.h - 1} x2={spot.x + spot.w} y2={spot.y + spot.h - 1}
+                  stroke={lineColor} strokeWidth={1.5} />
+                {/* Back stop line */}
+                <line x1={spot.x + spot.w - 2} y1={spot.y + 2} x2={spot.x + spot.w - 2} y2={spot.y + spot.h - 2}
+                  stroke={lineColor} strokeWidth={2} />
+              </>
+            ) : (
+              // Vertical stall: paint left and right lines
+              <>
+                <line x1={spot.x + 1} y1={spot.y} x2={spot.x + 1} y2={spot.y + spot.h}
+                  stroke={lineColor} strokeWidth={1.5} />
+                <line x1={spot.x + spot.w - 1} y1={spot.y} x2={spot.x + spot.w - 1} y2={spot.y + spot.h}
+                  stroke={lineColor} strokeWidth={1.5} />
+                {/* Back stop line */}
+                <line x1={spot.x + 2} y1={spot.y + spot.h - 2} x2={spot.x + spot.w - 2} y2={spot.y + spot.h - 2}
+                  stroke={lineColor} strokeWidth={2} />
+              </>
+            )}
+
+            {/* Outer border for selected/mine/occupied states */}
+            {strokeW > 0 && (
+              <rect x={spot.x} y={spot.y} width={spot.w} height={spot.h}
+                fill="none" stroke={borderColor} strokeWidth={strokeW} rx={2} />
+            )}
+
+            {/* Spot number */}
+            <text x={cx} y={isSide ? cy + 4 : cy + 4}
+              textAnchor="middle" dominantBaseline="middle"
+              fill={numberColor}
+              fontSize={isSide ? 11 : 10} fontWeight="700" fontFamily="DM Mono, monospace">
+              {spot.label}
+            </text>
+
+            {/* Sub-label */}
+            {isMine && (
+              <text x={cx} y={isSide ? cy + 14 : cy + 14} textAnchor="middle"
+                fill="rgba(56,189,248,0.7)" fontSize={7} dominantBaseline="middle">MINE</text>
+            )}
+            {adminMode && custName && (
+              <text x={cx} y={isSide ? cy + 14 : cy + 14} textAnchor="middle"
+                fill="rgba(148,163,184,0.55)" fontSize={7} dominantBaseline="middle">{custName}</text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function Modal({ title, children, onClose, footer }) {
+  return (
+    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
+          <div className="modal-title">{title}</div>
+          <button className="btn btn-secondary btn-sm" onClick={onClose} style={{ padding: "0.35rem 0.75rem" }}>✕</button>
+        </div>
+        {children}
+        {footer && <div className="modal-actions">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
+function StatCards({ stats, extraTiles }) {
+  return (
+    <div className="stats-grid">
+      {stats.map(s => (
+        <div className="stat-card" key={s.label}>
+          <div className="stat-icon">{s.icon}</div>
+          <div>
+            <div className="stat-value">{s.value}</div>
+            <div className="stat-label">{s.label}</div>
+          </div>
+        </div>
+      ))}
+      {extraTiles}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════
+// ADMIN SCREENS
+// ═══════════════════════════════════════════════════════════
+
+function DashboardCustomerQueue({ customers, rentals }) {
+  const activeRentals = rentals.filter(r => r.active);
+
+  const rows = customers.map(c => {
+    const myRentals = activeRentals.filter(r => r.customerId === c.id);
+    const spots = myRentals.map(r => {
+      const spot = ALL_SPOTS.find(s => s.id === r.spotId);
+      return spot ? spot.label : r.spotId;
+    });
+    let nextPayment = null;
+    let lastPayment = null;
+    let overdueDays = null;
+    if (myRentals.length > 0) {
+      const sorted = [...myRentals].sort((a, b) => new Date(a.nextPayment) - new Date(b.nextPayment));
+      nextPayment = sorted[0].nextPayment;
+      lastPayment = myRentals.reduce((latest, r) => !latest || r.lastPayment > latest ? r.lastPayment : latest, null);
+      overdueDays = daysBetween(nextPayment, today());
+    }
+    const status = myRentals.length === 0 ? "no-rental"
+      : overdueDays > 0 ? "overdue"
+      : overdueDays > -7 ? "due-soon"
+      : "current";
+    return { customer: c, spots, nextPayment, lastPayment, overdueDays, status, rentalCount: myRentals.length };
+  });
+
+  const statusOrder = { overdue: 0, "due-soon": 1, current: 2, "no-rental": 3 };
+  rows.sort((a, b) => {
+    const so = statusOrder[a.status] - statusOrder[b.status];
+    if (so !== 0) return so;
+    if (a.status === "overdue") return (b.overdueDays || 0) - (a.overdueDays || 0);
+    return new Date(a.nextPayment || "9999") - new Date(b.nextPayment || "9999");
+  });
+
+  if (rows.length === 0) {
+    return <div style={{ textAlign: "center", color: "var(--text-dim)", padding: "2rem 0", fontSize: "0.875rem" }}>No customers yet.</div>;
+  }
+
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Customer</th>
+            <th>Contact</th>
+            <th>Spots</th>
+            <th>Last Payment</th>
+            <th>Next Payment</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ customer: c, spots, nextPayment, lastPayment, overdueDays, status, rentalCount }) => (
+            <tr key={c.id}>
+              <td>
+                <div style={{ fontWeight: 600 }}>{c.name || c.username}</div>
+                <div style={{ fontSize: "0.75rem", color: "var(--text-dim)", marginTop: "0.1rem" }}>
+                  {rentalCount} spot{rentalCount !== 1 ? "s" : ""}
+                </div>
+              </td>
+              <td style={{ color: "var(--text-dim)", fontSize: "0.82rem" }}>
+                <div>{c.email || "—"}</div>
+                <div>{c.phone || ""}</div>
+              </td>
+              <td>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.3rem" }}>
+                  {spots.length > 0
+                    ? spots.map(s => <span key={s} className="badge badge-sky">{s}</span>)
+                    : <span style={{ color: "var(--text-dim)", fontSize: "0.8rem" }}>None</span>}
+                </div>
+              </td>
+              <td style={{ color: "var(--text-dim)", fontSize: "0.875rem" }}>{formatDate(lastPayment)}</td>
+              <td style={{ fontSize: "0.875rem" }}>
+                {nextPayment ? (
+                  <span style={{ color: overdueDays > 0 ? "var(--red)" : overdueDays > -7 ? "var(--gold)" : "var(--text)" }}>
+                    {formatDate(nextPayment)}
+                    {overdueDays > 0 && <span style={{ fontSize: "0.75rem", marginLeft: "0.3rem", color: "var(--red)" }}>({overdueDays}d late)</span>}
+                  </span>
+                ) : "—"}
+              </td>
+              <td>
+                {status === "overdue"   && <span className="badge badge-red">⚠️ Overdue</span>}
+                {status === "due-soon"  && <span className="badge badge-yellow">⏰ Due Soon</span>}
+                {status === "current"   && <span className="badge badge-green">✓ Current</span>}
+                {status === "no-rental" && <span className="badge" style={{ background: "rgba(148,163,184,0.1)", color: "var(--text-dim)", border: "1px solid rgba(148,163,184,0.2)" }}>No Rental</span>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function AdminDashboard({ customers, rentals, onNavigate }) {
+  const [lotModalOpen, setLotModalOpen] = useState(false);
+  const [finModalOpen, setFinModalOpen] = useState(false);
+
+  const activeRentals = rentals.filter(r => r.active);
+  const overdueCustomers = customers.filter(c => {
+    const myR = rentals.filter(r => r.customerId === c.id && r.active);
+    if (!myR.length) return false;
+    return myR.some(r => daysBetween(r.nextPayment, today()) > 0);
+  });
+  const occupiedSpots = new Set(activeRentals.map(r => r.spotId));
+  const availableCount = 50 - activeRentals.length;
+  const occupancyPct = Math.round((activeRentals.length / 50) * 100);
+
+  // ── Financial calculations ──
+  // 4 months of operation: Nov 2025, Dec 2025, Jan 2026, Feb 2026
+  // All 45 spots occupied throughout. Overdue customers (seed-015 & seed-016)
+  // have 5 spots total and have NOT paid for February (current month).
+  const FISCAL_MONTHS = [
+    { key: "2025-11", label: "November 2025" },
+    { key: "2025-12", label: "December 2025" },
+    { key: "2026-01", label: "January 2026"  },
+    { key: "2026-02", label: "February 2026" },
+  ];
+
+  // Identify overdue customers by checking who has nextPayment in the past
+  const overdueCustomerIds = new Set(
+    rentals.filter(r => r.active && daysBetween(r.nextPayment, today()) > 0)
+           .map(r => r.customerId)
+  );
+
+  // Count spots per customer group
+  const overdueSpotCount = rentals.filter(r => r.active && overdueCustomerIds.has(r.customerId)).length;
+  const currentSpotCount = activeRentals.length - overdueSpotCount;
+
+  // Build monthly revenue rows
+  // For past months (Nov/Dec/Jan): everyone paid → all 45 spots
+  // For current month (Feb): only current customers paid → currentSpotCount spots
+  const currentMonthKey = "2026-02";
+  const monthlyData = FISCAL_MONTHS.map(m => {
+    const isPast = m.key < currentMonthKey;
+    const isCurrent = m.key === currentMonthKey;
+    const spotsCollected = isPast ? activeRentals.length : currentSpotCount;
+    const collected = spotsCollected * MONTHLY_RATE;
+    const outstanding = isCurrent ? overdueSpotCount * MONTHLY_RATE : 0;
+    return { ...m, collected, outstanding, spotsCollected, total: collected + outstanding };
+  });
+
+  const ytdRevenue = monthlyData.reduce((sum, m) => sum + m.collected, 0);
+  const ytdOutstanding = monthlyData.reduce((sum, m) => sum + m.outstanding, 0);
+  const ytdTotal = ytdRevenue + ytdOutstanding;
+
+  // ── Revenue tile ──
+  const revenueTile = (
+    <div
+      key="revenue"
+      className="stat-card"
+      onClick={() => setFinModalOpen(true)}
+      style={{
+        cursor: "pointer",
+        background: "linear-gradient(135deg, rgba(34,197,94,0.1), rgba(17,34,64,0.9))",
+        border: "1px solid rgba(34,197,94,0.3)",
+        transition: "all 0.18s ease",
+      }}
+      onMouseEnter={e => {
+        e.currentTarget.style.background = "linear-gradient(135deg, rgba(34,197,94,0.2), rgba(26,51,86,0.95))";
+        e.currentTarget.style.borderColor = "rgba(34,197,94,0.6)";
+        e.currentTarget.style.transform = "translateY(-2px)";
+        e.currentTarget.style.boxShadow = "0 6px 24px rgba(34,197,94,0.18)";
+      }}
+      onMouseLeave={e => {
+        e.currentTarget.style.background = "linear-gradient(135deg, rgba(34,197,94,0.1), rgba(17,34,64,0.9))";
+        e.currentTarget.style.borderColor = "rgba(34,197,94,0.3)";
+        e.currentTarget.style.transform = "translateY(0)";
+        e.currentTarget.style.boxShadow = "none";
+      }}
+    >
+      <div style={{ fontSize: "2rem" }}>💰</div>
+      <div>
+        <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "2rem", letterSpacing: "2px", color: "var(--green)", lineHeight: 1 }}>
+          ${ytdRevenue.toLocaleString()}
+        </div>
+        <div style={{ fontSize: "0.72rem", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "1px", marginTop: "0.2rem" }}>
+          Fiscal YTD Revenue
+        </div>
+        <div style={{ fontSize: "0.7rem", color: "rgba(34,197,94,0.6)", marginTop: "0.15rem" }}>
+          Click for breakdown →
+        </div>
+      </div>
+    </div>
+  );
+
+  // ── Lot View tile ──
+  const lotViewTile = (
+    <div
+      key="lot-view"
+      className="stat-card"
+      onClick={() => setLotModalOpen(true)}
+      style={{
+        cursor: "pointer",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: "0.5rem",
+        background: "linear-gradient(135deg, rgba(249,115,22,0.12), rgba(17,34,64,0.9))",
+        border: "1px solid rgba(249,115,22,0.35)",
+        transition: "all 0.18s ease",
+        position: "relative",
+        overflow: "hidden",
+      }}
+      onMouseEnter={e => {
+        e.currentTarget.style.background = "linear-gradient(135deg, rgba(249,115,22,0.22), rgba(26,51,86,0.95))";
+        e.currentTarget.style.borderColor = "rgba(249,115,22,0.7)";
+        e.currentTarget.style.transform = "translateY(-2px)";
+        e.currentTarget.style.boxShadow = "0 6px 24px rgba(249,115,22,0.2)";
+      }}
+      onMouseLeave={e => {
+        e.currentTarget.style.background = "linear-gradient(135deg, rgba(249,115,22,0.12), rgba(17,34,64,0.9))";
+        e.currentTarget.style.borderColor = "rgba(249,115,22,0.35)";
+        e.currentTarget.style.transform = "translateY(0)";
+        e.currentTarget.style.boxShadow = "none";
+      }}
+    >
+      <div style={{ position: "absolute", inset: 0, opacity: 0.18, display: "flex", flexWrap: "wrap", gap: 2, padding: "6px", alignContent: "flex-start" }}>
+        {Array.from({ length: 50 }, (_, i) => {
+          const spotId = ALL_SPOTS[i]?.id;
+          const isOcc = spotId ? occupiedSpots.has(spotId) : false;
+          return <div key={i} style={{ width: 7, height: 7, borderRadius: 1, background: isOcc ? "#ef4444" : "#3b82f6" }} />;
+        })}
+      </div>
+      <div style={{ position: "relative", zIndex: 1, textAlign: "center" }}>
+        <div style={{ fontSize: "1.75rem", marginBottom: "0.15rem" }}>🗺️</div>
+        <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.1rem", letterSpacing: "2px", color: "var(--accent)" }}>LOT VIEW</div>
+        <div style={{ fontSize: "0.72rem", color: "var(--text-dim)", marginTop: "0.15rem" }}>
+          {availableCount} open · {activeRentals.length} rented
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div>
+      <div className="card-title">📊 Dashboard Overview</div>
+      <StatCards
+        stats={[
+          { icon: "🏪", label: "Total Customers", value: customers.length },
+          { icon: "📦", label: "Active Rentals",  value: activeRentals.length },
+          { icon: "⚠️", label: "Overdue Accounts", value: overdueCustomers.length },
+          { icon: "🅿️", label: "Available Spots", value: availableCount },
+        ]}
+        extraTiles={[revenueTile, lotViewTile]}
+      />
+
+      {/* ── Financial Dashboard Modal ── */}
+      {finModalOpen && (
+        <div className="modal-overlay" onClick={() => setFinModalOpen(false)}>
+          <div className="modal" style={{ maxWidth: 720, width: "100%" }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
+              <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.6rem", letterSpacing: "2px", color: "var(--green)" }}>
+                💰 Financial Dashboard
+              </div>
+              <button className="btn btn-secondary btn-sm" onClick={() => setFinModalOpen(false)}>✕ Close</button>
+            </div>
+
+            {/* YTD Summary strip */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.75rem", marginBottom: "1.5rem" }}>
+              {[
+                { label: "YTD Collected", value: `$${ytdRevenue.toLocaleString()}`, color: "var(--green)" },
+                { label: "Outstanding", value: `$${ytdOutstanding.toLocaleString()}`, color: "var(--red)" },
+                { label: "YTD Total Billed", value: `$${ytdTotal.toLocaleString()}`, color: "var(--gold)" },
+              ].map(s => (
+                <div key={s.label} style={{ background: "var(--glass)", border: "1px solid var(--border)", borderRadius: 10, padding: "1rem", textAlign: "center" }}>
+                  <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.6rem", color: s.color, letterSpacing: "1px" }}>{s.value}</div>
+                  <div style={{ fontSize: "0.72rem", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "1px", marginTop: "0.2rem" }}>{s.label}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Monthly columns */}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "0.75rem", marginBottom: "1.5rem" }}>
+              {monthlyData.map(m => {
+                const collectedPct = m.total > 0 ? Math.round((m.collected / m.total) * 100) : 100;
+                const isCurrent = m.key === currentMonthKey;
+                return (
+                  <div key={m.key} style={{
+                    background: isCurrent ? "rgba(249,115,22,0.06)" : "var(--glass)",
+                    border: `1px solid ${isCurrent ? "rgba(249,115,22,0.3)" : "var(--border)"}`,
+                    borderRadius: 12,
+                    padding: "1.25rem",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "0.6rem",
+                  }}>
+                    <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "0.9rem", letterSpacing: "1.5px", color: isCurrent ? "var(--accent)" : "var(--text-dim)" }}>
+                      {m.label}
+                      {isCurrent && <span style={{ marginLeft: "0.4rem", fontSize: "0.65rem", background: "var(--accent)", color: "white", padding: "0.1rem 0.4rem", borderRadius: 4 }}>CURRENT</span>}
+                    </div>
+
+                    {/* Collected */}
+                    <div>
+                      <div style={{ fontSize: "0.7rem", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "1px", marginBottom: "0.2rem" }}>Collected</div>
+                      <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.5rem", color: "var(--green)", letterSpacing: "1px" }}>
+                        ${m.collected.toLocaleString()}
+                      </div>
+                      <div style={{ fontSize: "0.72rem", color: "var(--text-dim)" }}>{m.spotsCollected} spots × $89</div>
+                    </div>
+
+                    {/* Collection bar */}
+                    <div style={{ height: 6, background: "var(--border)", borderRadius: 99, overflow: "hidden" }}>
+                      <div style={{ height: "100%", width: `${collectedPct}%`, background: collectedPct === 100 ? "var(--green)" : "var(--gold)", borderRadius: 99 }} />
+                    </div>
+
+                    {/* Outstanding (only shown if any) */}
+                    {m.outstanding > 0 && (
+                      <div style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.2)", borderRadius: 8, padding: "0.5rem 0.75rem" }}>
+                        <div style={{ fontSize: "0.68rem", color: "rgba(239,68,68,0.8)", textTransform: "uppercase", letterSpacing: "1px" }}>Outstanding</div>
+                        <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.1rem", color: "var(--red)" }}>
+                          ${m.outstanding.toLocaleString()}
+                        </div>
+                        <div style={{ fontSize: "0.7rem", color: "rgba(239,68,68,0.6)" }}>{overdueSpotCount} spots unpaid</div>
+                      </div>
+                    )}
+
+                    {/* Full paid badge for past months */}
+                    {!isCurrent && (
+                      <div style={{ textAlign: "center" }}>
+                        <span className="badge badge-green" style={{ fontSize: "0.7rem" }}>✓ Paid in Full</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Overdue detail */}
+            <div style={{ background: "rgba(239,68,68,0.06)", border: "1px solid rgba(239,68,68,0.2)", borderRadius: 10, padding: "1rem" }}>
+              <div style={{ fontFamily: "Bebas Neue, sans-serif", letterSpacing: "2px", color: "var(--red)", marginBottom: "0.75rem", fontSize: "1rem" }}>
+                ⚠️ Overdue Accounts — February 2026
+              </div>
+              <div className="table-wrap" style={{ border: "none" }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th style={{ background: "transparent" }}>Customer</th>
+                      <th style={{ background: "transparent" }}>Spots</th>
+                      <th style={{ background: "transparent" }}>Amount Due</th>
+                      <th style={{ background: "transparent" }}>Days Overdue</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rentals
+                      .filter(r => r.active && daysBetween(r.nextPayment, today()) > 0)
+                      .reduce((acc, r) => {
+                        const existing = acc.find(a => a.customerId === r.customerId);
+                        if (existing) { existing.spots++; existing.amount += r.amount; }
+                        else acc.push({ customerId: r.customerId, spots: 1, amount: r.amount, nextPayment: r.nextPayment });
+                        return acc;
+                      }, [])
+                      .map(row => {
+                        const cust = customers.find(c => c.id === row.customerId);
+                        const days = daysBetween(row.nextPayment, today());
+                        return (
+                          <tr key={row.customerId}>
+                            <td style={{ fontWeight: 600 }}>{cust?.name || "—"}</td>
+                            <td><span className="badge badge-sky">{row.spots} spot{row.spots > 1 ? "s" : ""}</span></td>
+                            <td style={{ color: "var(--red)", fontWeight: 600 }}>${row.amount.toLocaleString()}</td>
+                            <td><span className="badge badge-red">{days}d late</span></td>
+                          </tr>
+                        );
+                      })
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Lot View Modal ── */}
+      {lotModalOpen && (
+        <div className="modal-overlay" onClick={() => setLotModalOpen(false)}>
+          <div className="modal" style={{ maxWidth: 1040, width: "100%" }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.25rem" }}>
+              <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.6rem", letterSpacing: "2px", color: "var(--accent)" }}>🗺️ Lot View</div>
+              <div style={{ display: "flex", alignItems: "center", gap: "1.25rem" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+                  <div style={{ width: 100, height: 7, background: "var(--border)", borderRadius: 99, overflow: "hidden" }}>
+                    <div style={{ height: "100%", width: `${occupancyPct}%`, background: occupancyPct > 80 ? "var(--red)" : occupancyPct > 50 ? "var(--gold)" : "var(--green)", borderRadius: 99 }} />
+                  </div>
+                  <span style={{ fontSize: "0.8rem", color: "var(--text-dim)", whiteSpace: "nowrap" }}>{occupancyPct}% full</span>
+                </div>
+                <div style={{ display: "flex", gap: "0.75rem" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", fontSize: "0.78rem", color: "var(--text-dim)" }}>
+                    <div style={{ width: 11, height: 11, borderRadius: 2, background: "#2c4158", border: "1.5px solid rgba(255,255,255,0.28)" }} />Vacant ({availableCount})
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", fontSize: "0.78rem", color: "var(--text-dim)" }}>
+                    <div style={{ width: 11, height: 11, borderRadius: 2, background: "#2a1f1f", border: "1px solid rgba(239,68,68,0.5)" }} />Rented ({activeRentals.length})
+                  </div>
+                </div>
+                <button className="btn btn-secondary btn-sm" onClick={() => setLotModalOpen(false)}>✕ Close</button>
+              </div>
+            </div>
+            <div style={{ background: "#1c2d3e", borderRadius: 10, overflow: "auto", border: "1px solid var(--border)", padding: "0.75rem" }}>
+              <LotSVG spots={ALL_SPOTS} occupiedSpots={occupiedSpots} selectedSpots={new Set()} mySpots={new Set()} onSpotClick={null} rentalsBySpot={activeRentals} customers={customers} adminMode={true} />
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "1rem" }}>
+              <button className="btn btn-primary" onClick={() => { setLotModalOpen(false); onNavigate("lot"); }}>Open Full Lot Screen →</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Customer Queue ── */}
+      <div className="card" style={{ marginTop: "1.25rem" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.25rem" }}>
+          <div className="card-title" style={{ marginBottom: 0 }}>👥 Customer Queue</div>
+          <button className="btn btn-secondary btn-sm" onClick={() => onNavigate("customers")}>Manage All →</button>
+        </div>
+        <DashboardCustomerQueue customers={customers} rentals={rentals} />
+      </div>
+    </div>
+  );
+}
+
+function AdminCustomers({ customers, setCustomers, rentals, setRentals, allCodes }) {
+  const [modal, setModal] = useState(null); // null | 'edit' | 'add' | 'delete'
+  const [editing, setEditing] = useState(null);
+  const [search, setSearch] = useState("");
+
+  const openAdd = () => {
+    setEditing({ name: "", email: "", phone: "", address: "", username: "", password: "" });
+    setModal("add");
+  };
+
+  const openEdit = c => { setEditing({ ...c }); setModal("edit"); };
+  const openDelete = c => { setEditing(c); setModal("delete"); };
+
+  const handleSave = () => {
+    if (modal === "add") {
+      const nc = { ...editing, id: Date.now().toString(), role: "customer", createdAt: today() };
+      setCustomers(prev => [...prev, nc]);
+    } else {
+      setCustomers(prev => prev.map(c => c.id === editing.id ? editing : c));
+    }
+    setModal(null);
+  };
+
+  const handleDelete = () => {
+    setCustomers(prev => prev.filter(c => c.id !== editing.id));
+    setRentals(prev => prev.filter(r => r.customerId !== editing.id));
+    setModal(null);
+  };
+
+  const filtered = customers.filter(c =>
+    c.name?.toLowerCase().includes(search.toLowerCase()) ||
+    c.email?.toLowerCase().includes(search.toLowerCase())
+  );
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.25rem" }}>
+        <div className="card-title" style={{ marginBottom: 0 }}>👥 Customer Management</div>
+        <button className="btn btn-primary" onClick={openAdd}>+ Add Customer</button>
+      </div>
+      <div className="filter-bar">
+        <input className="form-input" style={{ maxWidth: 280 }} placeholder="🔍 Search name or email..." value={search} onChange={e => setSearch(e.target.value)} />
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Name</th><th>Username</th><th>Email</th><th>Phone</th><th>Created</th><th>Spots</th><th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.length === 0 && <tr><td colSpan={7} style={{ textAlign: "center", color: "var(--text-dim)", padding: "2rem" }}>No customers found.</td></tr>}
+            {filtered.map(c => {
+              const myRentals = rentals.filter(r => r.customerId === c.id && r.active);
+              return (
+                <tr key={c.id}>
+                  <td style={{ fontWeight: 500 }}>{c.name}</td>
+                  <td><span style={{ fontFamily: "DM Mono", fontSize: "0.8rem", color: "var(--sky)" }}>{c.username}</span></td>
+                  <td style={{ color: "var(--text-dim)" }}>{c.email}</td>
+                  <td style={{ color: "var(--text-dim)" }}>{c.phone}</td>
+                  <td style={{ color: "var(--text-dim)" }}>{formatDate(c.createdAt)}</td>
+                  <td>{myRentals.map(r => <span className="badge badge-sky" key={r.id} style={{ marginRight: 4 }}>{r.spotId}</span>)}</td>
+                  <td>
+                    <div style={{ display: "flex", gap: "0.4rem" }}>
+                      <button className="btn btn-secondary btn-sm" onClick={() => openEdit(c)}>✏️ Edit</button>
+                      <button className="btn btn-danger btn-sm" onClick={() => openDelete(c)}>🗑️</button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {(modal === "add" || modal === "edit") && (
+        <Modal title={modal === "add" ? "Add Customer" : "Edit Customer"} onClose={() => setModal(null)}
+          footer={<><button className="btn btn-secondary" onClick={() => setModal(null)}>Cancel</button><button className="btn btn-primary" onClick={handleSave}>Save</button></>}>
+          <div className="form-grid">
+            {[["name", "Full Name"], ["email", "Email"], ["phone", "Phone"], ["address", "Address"], ["username", "Username"], ["password", "Password"]].map(([k, l]) => (
+              <div className="form-group" key={k} className={`form-group ${k === "address" ? "form-full" : ""}`}>
+                <label className="form-label">{l}</label>
+                <input className="form-input" value={editing?.[k] || ""} onChange={e => setEditing(p => ({ ...p, [k]: e.target.value }))} />
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
+
+      {modal === "delete" && (
+        <Modal title="Delete Customer" onClose={() => setModal(null)}
+          footer={<><button className="btn btn-secondary" onClick={() => setModal(null)}>Cancel</button><button className="btn btn-danger" onClick={handleDelete}>Delete</button></>}>
+          <p style={{ color: "var(--text-dim)" }}>Are you sure you want to delete <strong style={{ color: "var(--text)" }}>{editing?.name}</strong>? This will also remove all their active rentals.</p>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function AdminPayments({ customers, rentals, setRentals }) {
+  const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
+
+  const rows = rentals
+    .filter(r => r.active)
+    .map(r => {
+      const c = customers.find(cu => cu.id === r.customerId);
+      const overdueDays = daysBetween(r.nextPayment, today());
+      const status = overdueDays > 0 ? "overdue" : overdueDays > -7 ? "due-soon" : "current";
+      return { ...r, customer: c, overdueDays, status };
+    })
+    .filter(r => {
+      if (filter === "overdue") return r.status === "overdue";
+      if (filter === "current") return r.status === "current";
+      return true;
+    })
+    .filter(r => !search || r.customer?.name?.toLowerCase().includes(search.toLowerCase()))
+    .sort((a, b) => a.overdueDays > b.overdueDays ? -1 : 1);
+
+  const markPaid = (rental) => {
+    setRentals(prev => prev.map(r =>
+      r.id === rental.id
+        ? { ...r, lastPayment: today(), nextPayment: addMonths(today()) }
+        : r
+    ));
+  };
+
+  return (
+    <div>
+      <div className="card-title">💳 Payment Queue</div>
+      <div className="filter-bar">
+        <input className="form-input" style={{ maxWidth: 240 }} placeholder="🔍 Search customer..." value={search} onChange={e => setSearch(e.target.value)} />
+        {["all", "overdue", "current"].map(f => (
+          <button key={f} className={`btn ${filter === f ? "btn-primary" : "btn-secondary"} btn-sm`} onClick={() => setFilter(f)}>
+            {f.charAt(0).toUpperCase() + f.slice(1)}
+          </button>
+        ))}
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Customer</th><th>Spot</th><th>Last Payment</th><th>Next Payment</th><th>Status</th><th>Auto-Renew</th><th>Action</th></tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 && <tr><td colSpan={7} style={{ textAlign: "center", color: "var(--text-dim)", padding: "2rem" }}>No records.</td></tr>}
+            {rows.map(r => (
+              <tr key={r.id}>
+                <td style={{ fontWeight: 500 }}>{r.customer?.name || "—"}</td>
+                <td><span className="badge badge-sky">{r.spotId}</span></td>
+                <td style={{ color: "var(--text-dim)" }}>{formatDate(r.lastPayment)}</td>
+                <td style={{ color: "var(--text-dim)" }}>{formatDate(r.nextPayment)}</td>
+                <td>
+                  {r.status === "overdue" && <span className="badge badge-red">⚠️ {r.overdueDays}d Overdue</span>}
+                  {r.status === "due-soon" && <span className="badge badge-yellow">Due Soon</span>}
+                  {r.status === "current" && <span className="badge badge-green">✓ Current</span>}
+                </td>
+                <td>{r.autoRenew ? <span className="badge badge-green">On</span> : <span className="badge badge-red">Off</span>}</td>
+                <td>
+                  <button className="btn btn-success btn-sm" onClick={() => markPaid(r)}>Mark Paid</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function AdminGate({ rentals, customers, gateOpen, setGateOpen }) {
+  const [codes, setCodes] = useState(() => loadState("uste_codes", {}));
+  const [selectedCustomer, setSelectedCustomer] = useState("");
+
+  useEffect(() => { saveState("uste_codes", codes); }, [codes]);
+
+  const activeRentals = rentals.filter(r => r.active);
+  const usedCodes = Object.values(codes).map(c => c.code);
+
+  const generateFor = (customerId) => {
+    const code = generateGateCode(usedCodes);
+    setCodes(prev => ({ ...prev, [customerId]: { code, active: true, generatedAt: today() } }));
+  };
+
+  const toggleCode = (customerId) => {
+    setCodes(prev => ({
+      ...prev,
+      [customerId]: { ...prev[customerId], active: !prev[customerId]?.active }
+    }));
+  };
+
+  return (
+    <div>
+      <div className="card-title">🔑 Gate Control</div>
+
+      {/* Remote Gate Control */}
+      <div className="gate-status">
+        <div className={`gate-indicator ${gateOpen ? "open" : "closed"}`} />
+        <div>
+          <div style={{ fontWeight: 600, fontSize: "1rem" }}>Main Street Gate</div>
+          <div style={{ color: "var(--text-dim)", fontSize: "0.85rem" }}>Status: <strong style={{ color: gateOpen ? "var(--green)" : "var(--red)" }}>{gateOpen ? "OPEN" : "CLOSED"}</strong></div>
+        </div>
+        <div style={{ marginLeft: "auto", display: "flex", gap: "0.75rem" }}>
+          <button className="btn btn-success" onClick={() => setGateOpen(true)} disabled={gateOpen}>🔓 Open Gate</button>
+          <button className="btn btn-danger" onClick={() => setGateOpen(false)} disabled={!gateOpen}>🔒 Close Gate</button>
+        </div>
+      </div>
+
+      {/* Code Management */}
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Customer</th><th>Spot(s)</th><th>Gate Code</th><th>Generated</th><th>Status</th><th>Actions</th></tr>
+          </thead>
+          <tbody>
+            {activeRentals.map(r => {
+              const c = customers.find(cu => cu.id === r.customerId);
+              const codeInfo = codes[r.customerId];
+              return (
+                <tr key={r.id}>
+                  <td style={{ fontWeight: 500 }}>{c?.name || "—"}</td>
+                  <td><span className="badge badge-sky">{r.spotId}</span></td>
+                  <td>
+                    {codeInfo ? (
+                      <span style={{ fontFamily: "DM Mono", fontSize: "1.1rem", letterSpacing: "4px", color: "var(--gold)" }}>
+                        {codeInfo.active ? codeInfo.code : "• • • • •"}
+                      </span>
+                    ) : <span className="badge badge-red">No Code</span>}
+                  </td>
+                  <td style={{ color: "var(--text-dim)" }}>{codeInfo ? formatDate(codeInfo.generatedAt) : "—"}</td>
+                  <td>
+                    {!codeInfo && <span className="badge badge-red">Pending</span>}
+                    {codeInfo?.active && <span className="badge badge-green">✓ Active</span>}
+                    {codeInfo && !codeInfo.active && <span className="badge badge-red">Disabled</span>}
+                  </td>
+                  <td>
+                    <div style={{ display: "flex", gap: "0.4rem" }}>
+                      {!codeInfo && <button className="btn btn-primary btn-sm" onClick={() => generateFor(r.customerId)}>Generate</button>}
+                      {codeInfo && <button className={`btn btn-sm ${codeInfo.active ? "btn-danger" : "btn-success"}`} onClick={() => toggleCode(r.customerId)}>
+                        {codeInfo.active ? "Disable" : "Enable"}
+                      </button>}
+                      {codeInfo && <button className="btn btn-secondary btn-sm" onClick={() => generateFor(r.customerId)}>Regen</button>}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+            {activeRentals.length === 0 && <tr><td colSpan={6} style={{ textAlign: "center", color: "var(--text-dim)", padding: "2rem" }}>No active rentals.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function AdminLotView({ rentals, customers }) {
+  const activeRentals = rentals.filter(r => r.active);
+  const occupiedSpots = new Set(activeRentals.map(r => r.spotId));
+
+  return (
+    <div>
+      <div className="card-title">🗺️ Lot Overview</div>
+      <div className="lot-container">
+        <div className="lot-header">
+          <div style={{ fontFamily: "Bebas Neue", letterSpacing: "2px", fontSize: "1.1rem" }}>U-STORE EXPRESS — STORAGE LOT</div>
+          <div className="lot-legend">
+            <div className="legend-item"><div className="legend-dot" style={{ background: "#2c4158", border: "1.5px solid rgba(255,255,255,0.28)" }} />Available</div>
+            <div className="legend-item"><div className="legend-dot" style={{ background: "#2a1f1f", border: "1px solid rgba(239,68,68,0.4)" }} />Occupied</div>
+          </div>
+        </div>
+        <div className="lot-svg-wrap">
+          <LotSVG spots={ALL_SPOTS} occupiedSpots={occupiedSpots} selectedSpots={new Set()} mySpots={new Set()} onSpotClick={null} rentalsBySpot={activeRentals} customers={customers} adminMode={true} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════
+// CUSTOMER SCREENS
+// ═══════════════════════════════════════════════════════════
+
+function CustomerProfile({ customer, onComplete }) {
+  const [form, setForm] = useState({
+    name: customer.name || "",
+    email: customer.email || "",
+    phone: customer.phone || "",
+    address: customer.address || "",
+    vehicleType: customer.vehicleType || "Boat",
+    vehicleMake: customer.vehicleMake || "",
+    vehicleYear: customer.vehicleYear || "",
+    paymentMethod: customer.paymentMethod || "Credit Card",
+    cardLast4: customer.cardLast4 || "",
+  });
+  const [errors, setErrors] = useState({});
+
+  const required = ["name", "email", "phone", "address", "vehicleMake", "cardLast4"];
+  const filled = required.filter(k => form[k]).length;
+  const progress = Math.round((filled / required.length) * 100);
+
+  const validate = () => {
+    const e = {};
+    if (!form.name) e.name = "Required";
+    if (!form.email || !form.email.includes("@")) e.email = "Valid email required";
+    if (!form.phone) e.phone = "Required";
+    if (!form.address) e.address = "Required";
+    if (!form.vehicleMake) e.vehicleMake = "Required";
+    if (!form.cardLast4 || form.cardLast4.length !== 4) e.cardLast4 = "Enter last 4 digits";
+    setErrors(e);
+    return Object.keys(e).length === 0;
+  };
+
+  const handleSave = () => {
+    if (validate()) onComplete(form);
+  };
+
+  return (
+    <div className="card" style={{ maxWidth: 700, margin: "0 auto" }}>
+      <div className="card-title">👤 Your Profile</div>
+
+      <div className="profile-progress">
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8rem", color: "var(--text-dim)" }}>
+          <span>Profile Completion</span><span>{progress}%</span>
+        </div>
+        <div className="progress-bar-wrap">
+          <div className="progress-bar-fill" style={{ width: `${progress}%` }} />
+        </div>
+      </div>
+
+      <div className="form-grid" style={{ marginBottom: "1.5rem" }}>
+        {[["name", "Full Name", "text"], ["email", "Email Address", "email"], ["phone", "Phone Number", "tel"], ["address", "Home Address", "text"]].map(([k, l, t]) => (
+          <div className={`form-group ${k === "address" ? "form-full" : ""}`} key={k}>
+            <label className="form-label">{l}</label>
+            <input className="form-input" type={t} value={form[k]} onChange={e => setForm(p => ({ ...p, [k]: e.target.value }))} />
+            {errors[k] && <span style={{ color: "var(--red)", fontSize: "0.75rem" }}>{errors[k]}</span>}
+          </div>
+        ))}
+      </div>
+
+      <div style={{ marginBottom: "1.25rem", paddingTop: "1rem", borderTop: "1px solid var(--border)" }}>
+        <div style={{ fontFamily: "Bebas Neue", letterSpacing: "2px", marginBottom: "1rem", color: "var(--text-dim)" }}>🚗 Vehicle Information</div>
+        <div className="form-grid cols-3">
+          <div className="form-group">
+            <label className="form-label">Vehicle Type</label>
+            <select className="form-select" value={form.vehicleType} onChange={e => setForm(p => ({ ...p, vehicleType: e.target.value }))}>
+              {["Boat", "Trailer", "RV", "Camper", "Other"].map(v => <option key={v}>{v}</option>)}
+            </select>
+          </div>
+          <div className="form-group">
+            <label className="form-label">Make / Model</label>
+            <input className="form-input" placeholder="e.g. Sea Ray 240" value={form.vehicleMake} onChange={e => setForm(p => ({ ...p, vehicleMake: e.target.value }))} />
+            {errors.vehicleMake && <span style={{ color: "var(--red)", fontSize: "0.75rem" }}>{errors.vehicleMake}</span>}
+          </div>
+          <div className="form-group">
+            <label className="form-label">Year</label>
+            <input className="form-input" placeholder="2020" value={form.vehicleYear} onChange={e => setForm(p => ({ ...p, vehicleYear: e.target.value }))} />
+          </div>
+        </div>
+      </div>
+
+      <div style={{ marginBottom: "1.5rem", paddingTop: "1rem", borderTop: "1px solid var(--border)" }}>
+        <div style={{ fontFamily: "Bebas Neue", letterSpacing: "2px", marginBottom: "1rem", color: "var(--text-dim)" }}>💳 Payment Method</div>
+        <div className="form-grid">
+          <div className="form-group">
+            <label className="form-label">Payment Type</label>
+            <select className="form-select" value={form.paymentMethod} onChange={e => setForm(p => ({ ...p, paymentMethod: e.target.value }))}>
+              {["Credit Card", "Debit Card", "ACH / Bank Transfer"].map(v => <option key={v}>{v}</option>)}
+            </select>
+          </div>
+          <div className="form-group">
+            <label className="form-label">Last 4 Digits</label>
+            <input className="form-input" maxLength={4} placeholder="1234" value={form.cardLast4}
+              onChange={e => setForm(p => ({ ...p, cardLast4: e.target.value.replace(/\D/g, "") }))} />
+            {errors.cardLast4 && <span style={{ color: "var(--red)", fontSize: "0.75rem" }}>{errors.cardLast4}</span>}
+          </div>
+        </div>
+      </div>
+
+      <button className="btn btn-primary btn-lg" onClick={handleSave} style={{ width: "100%" }}>
+        Save Profile & Select Storage Spot →
+      </button>
+    </div>
+  );
+}
+
+function StorageLot({ customer, rentals, onPurchase }) {
+  const [selectedIds, setSelectedIds] = useState(new Set());
+  const [autoRenew, setAutoRenew] = useState(true);
+  const [showReceipt, setShowReceipt] = useState(null); // array of rentals
+
+  const activeRentals = rentals.filter(r => r.active);
+  const occupiedSpots = new Set(activeRentals.map(r => r.spotId));
+  const mySpots = new Set(rentals.filter(r => r.customerId === customer.id && r.active).map(r => r.spotId));
+
+  const handleSpotClick = (spot) => {
+    if (occupiedSpots.has(spot.id) && !mySpots.has(spot.id)) return;
+    if (mySpots.has(spot.id)) return;
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      next.has(spot.id) ? next.delete(spot.id) : next.add(spot.id);
+      return next;
+    });
+  };
+
+  const selectedSpots = ALL_SPOTS.filter(s => selectedIds.has(s.id));
+  const totalMonthly = selectedSpots.length * MONTHLY_RATE;
+  const usedCodes = activeRentals.map(r => r.gateCode).filter(Boolean);
+
+  const handlePurchase = () => {
+    if (selectedSpots.length === 0) return;
+    const newRentals = [];
+    const codes = [...usedCodes];
+    selectedSpots.forEach(spot => {
+      const code = generateGateCode(codes);
+      codes.push(code);
+      newRentals.push({
+        id: `${Date.now()}-${spot.id}`,
+        customerId: customer.id,
+        spotId: spot.id,
+        startDate: today(),
+        lastPayment: today(),
+        nextPayment: addMonths(today()),
+        amount: MONTHLY_RATE,
+        gateCode: code,
+        autoRenew,
+        active: true,
+      });
+    });
+    onPurchase(newRentals);
+    setShowReceipt(newRentals.map((r, i) => ({ ...r, spotLabel: selectedSpots[i].label })));
+    setSelectedIds(new Set());
+  };
+
+  if (showReceipt) {
+    const isMulti = showReceipt.length > 1;
+    // All spots share one gate code (first rental's code) — used for QR
+    const primaryCode = showReceipt[0].gateCode;
+    const allSpotLabels = showReceipt.map(r => r.spotLabel);
+
+    return (
+      <div>
+        <div style={{ textAlign: "center", marginBottom: "2rem" }}>
+          <div style={{ fontSize: "3rem" }}>🎉</div>
+          <div style={{ fontFamily: "Bebas Neue", fontSize: "2rem", letterSpacing: "3px", color: "var(--green)" }}>
+            {isMulti ? `${showReceipt.length} Spots Reserved!` : "Reservation Confirmed!"}
+          </div>
+        </div>
+
+        <div style={{ display: "flex", gap: "2rem", flexWrap: "wrap", justifyContent: "center", alignItems: "flex-start" }}>
+          {/* ── Receipt ── */}
+          <div className="receipt" style={{ flex: "0 0 auto", minWidth: 300, maxWidth: 400 }}>
+            <div className="receipt-header">
+              <div className="receipt-title">U-STORE EXPRESS</div>
+              <div style={{ fontSize: "0.8rem", color: "#666" }}>Storage Rental Receipt</div>
+              <div style={{ fontSize: "0.8rem", color: "#666" }}>{formatDate(showReceipt[0].startDate)}</div>
+            </div>
+            <div className="receipt-row"><span>Customer:</span><span>{customer.name}</span></div>
+            <div className="receipt-row"><span>Payment Method:</span><span>{customer.paymentMethod} •••• {customer.cardLast4}</span></div>
+            <div className="receipt-row"><span>Start Date:</span><span>{formatDate(showReceipt[0].startDate)}</span></div>
+            <div className="receipt-row"><span>Next Payment:</span><span>{formatDate(showReceipt[0].nextPayment)}</span></div>
+            <div className="receipt-row"><span>Auto-Renew:</span><span>{showReceipt[0].autoRenew ? "Yes (1st of month)" : "No"}</span></div>
+
+            {/* Per-spot breakdown */}
+            <div style={{ borderTop: "1px dashed #ddd", marginTop: "0.75rem", paddingTop: "0.75rem" }}>
+              {showReceipt.map((r, i) => (
+                <div key={r.id} style={{ marginBottom: "0.75rem", paddingBottom: "0.75rem", borderBottom: i < showReceipt.length - 1 ? "1px dotted #eee" : "none" }}>
+                  <div className="receipt-row" style={{ fontWeight: 600 }}>
+                    <span>Spot {r.spotLabel}</span><span>${MONTHLY_RATE}/mo</span>
+                  </div>
+                  {/* Gate code + QR per spot row */}
+                  <div style={{ marginTop: "0.5rem", display: "flex", gap: "0.75rem", alignItems: "center", padding: "0.6rem", background: "#f3f4f6", borderRadius: 6, border: "1.5px dashed #f97316" }}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: "0.65rem", color: "#888", textTransform: "uppercase", letterSpacing: "1px", marginBottom: "0.2rem" }}>Gate Code</div>
+                      <div style={{ fontSize: "1.6rem", letterSpacing: "6px", fontWeight: "bold", color: "#f97316", lineHeight: 1 }}>{r.gateCode}</div>
+                    </div>
+                    <QRCodeImage value={`USTORE:${customer.id}:${r.gateCode}:${r.spotLabel}`} size={56} fgColor="#0f1f36" bgColor="#f3f4f6" />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="receipt-total">
+              <div className="receipt-row">
+                <span>{isMulti ? `Total (${showReceipt.length} spots)` : "Monthly Rate"}:</span>
+                <strong>${showReceipt.length * MONTHLY_RATE}.00/mo</strong>
+              </div>
+            </div>
+            <div style={{ textAlign: "center", marginTop: "0.75rem", fontSize: "0.75rem", color: "#888" }}>
+              All codes valid at Main Street Gate — 24/7/365 Access
+            </div>
+          </div>
+
+          {/* ── Wallet Pass ── */}
+          <div style={{ flex: "0 0 auto" }}>
+            <div style={{ fontSize: "0.8rem", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "1.5px", marginBottom: "0.75rem", textAlign: "center" }}>
+              📲 Your Digital Access Pass
+            </div>
+            <WalletPassCard
+              customer={customer}
+              gateCode={primaryCode}
+              spotLabels={allSpotLabels}
+            />
+          </div>
+        </div>
+
+        <div style={{ textAlign: "center", marginTop: "2rem" }}>
+          <button className="btn btn-primary btn-lg" onClick={() => setShowReceipt(null)}>Continue to My Account →</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div className="card-title">📍 Select Storage Spot(s)</div>
+      <div className="page-grid">
+        <div>
+          <div className="lot-container">
+            <div className="lot-header">
+              <div style={{ fontFamily: "Bebas Neue", letterSpacing: "2px" }}>U-STORE EXPRESS LOT — AERIAL VIEW</div>
+              <div className="lot-legend">
+                <div className="legend-item"><div className="legend-dot" style={{ background: "#2c4158", border: "1.5px solid rgba(255,255,255,0.28)" }} />Available</div>
+                <div className="legend-item"><div className="legend-dot" style={{ background: "#2a1f1f", border: "1px solid rgba(239,68,68,0.4)" }} />Taken</div>
+                <div className="legend-item"><div className="legend-dot" style={{ background: "#2a1e0a", border: "2px solid #f97316" }} />Selected</div>
+                <div className="legend-item"><div className="legend-dot" style={{ background: "#0e2f4a", border: "2px solid var(--sky)" }} />Your Spot</div>
+              </div>
+            </div>
+            <div className="lot-svg-wrap">
+              <LotSVG
+                spots={ALL_SPOTS}
+                occupiedSpots={occupiedSpots}
+                selectedSpots={selectedIds}
+                mySpots={mySpots}
+                onSpotClick={handleSpotClick}
+                rentalsBySpot={rentals.filter(r => r.active)}
+                customers={[]}
+                adminMode={false}
+              />
+            </div>
+          </div>
+          <div style={{ marginTop: "0.75rem", color: "var(--text-dim)", fontSize: "0.8rem" }}>
+            Click any available spot to add it to your cart. Click again to deselect.
+          </div>
+        </div>
+
+        {/* Cart */}
+        <div>
+          <div className="cart-panel">
+            <div style={{ fontFamily: "Bebas Neue", letterSpacing: "2px", fontSize: "1.3rem", marginBottom: "1rem" }}>
+              🛒 Cart {selectedSpots.length > 0 && <span style={{ color: "var(--accent)", fontSize: "1rem" }}>({selectedSpots.length})</span>}
+            </div>
+
+            {selectedSpots.length === 0 ? (
+              <div style={{ color: "var(--text-dim)", fontSize: "0.875rem", padding: "1rem 0", textAlign: "center" }}>
+                No spots selected.<br /><span style={{ fontSize: "0.8rem" }}>Click any green spot on the map.</span>
+              </div>
+            ) : (
+              <>
+                {/* Selected spots list */}
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginBottom: "1rem", maxHeight: 220, overflowY: "auto" }}>
+                  {selectedSpots.map(spot => (
+                    <div key={spot.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "var(--glass)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.75rem" }}>
+                      <div>
+                        <span style={{ fontWeight: 600, marginRight: "0.5rem" }}>Spot {spot.label}</span>
+                        <span style={{ color: "var(--text-dim)", fontSize: "0.8rem" }}>Outdoor</span>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+                        <span style={{ color: "var(--accent)", fontWeight: 600, fontSize: "0.875rem" }}>${MONTHLY_RATE}/mo</span>
+                        <button onClick={() => handleSpotClick(spot)}
+                          style={{ background: "none", border: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: "1rem", lineHeight: 1, padding: "0 2px" }}
+                          title="Remove">✕</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <label style={{ display: "flex", alignItems: "center", gap: "0.6rem", cursor: "pointer", marginBottom: "1.25rem" }}>
+                  <input type="checkbox" checked={autoRenew} onChange={e => setAutoRenew(e.target.checked)}
+                    style={{ accentColor: "var(--accent)", width: 16, height: 16 }} />
+                  <div>
+                    <div style={{ fontSize: "0.875rem", fontWeight: 500 }}>Auto-Renew All</div>
+                    <div style={{ fontSize: "0.75rem", color: "var(--text-dim)" }}>Billed on the 1st of each month</div>
+                  </div>
+                </label>
+
+                <div style={{ borderTop: "1px solid var(--border)", paddingTop: "0.75rem", marginBottom: "1rem" }}>
+                  {selectedSpots.length > 1 && (
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "0.3rem", fontSize: "0.8rem", color: "var(--text-dim)" }}>
+                      <span>{selectedSpots.length} spots × ${MONTHLY_RATE}</span>
+                    </div>
+                  )}
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.875rem", marginBottom: "0.3rem" }}>
+                    <span style={{ color: "var(--text-dim)" }}>Monthly Total</span>
+                    <span>${totalMonthly}.00</span>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.875rem" }}>
+                    <span style={{ color: "var(--text-dim)" }}>Due Today</span>
+                    <span style={{ fontWeight: 600, color: "var(--accent)" }}>${totalMonthly}.00</span>
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                  <button className="btn btn-primary btn-lg" onClick={handlePurchase} style={{ width: "100%" }}>
+                    🔒 Purchase {selectedSpots.length} Spot{selectedSpots.length > 1 ? "s" : ""}
+                  </button>
+                  <button className="btn btn-secondary btn-sm" onClick={() => setSelectedIds(new Set())} style={{ width: "100%" }}>
+                    Clear All
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CustomerAccount({ customer, rentals, setRentals }) {
+  const myRentals = rentals.filter(r => r.customerId === customer.id && r.active);
+
+  const cancelRental = (rentalId) => {
+    if (window.confirm("Cancel this rental? You will lose access to your spot.")) {
+      setRentals(prev => prev.map(r => r.id === rentalId ? { ...r, active: false, cancelledAt: today() } : r));
+    }
+  };
+
+  const toggleAutoRenew = (rentalId) => {
+    setRentals(prev => prev.map(r => r.id === rentalId ? { ...r, autoRenew: !r.autoRenew } : r));
+  };
+
+  return (
+    <div>
+      <div className="card-title">🏠 My Account</div>
+      {myRentals.length === 0 ? (
+        <div className="card" style={{ textAlign: "center", padding: "3rem" }}>
+          <div style={{ fontSize: "3rem", marginBottom: "1rem" }}>📦</div>
+          <p style={{ color: "var(--text-dim)" }}>You have no active rentals.</p>
+        </div>
+      ) : (
+        myRentals.map(r => {
+          const overdueDays = daysBetween(r.nextPayment, today());
+          return (
+            <div className="card" key={r.id} style={{ marginBottom: "1rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "1rem" }}>
+                <div>
+                  <div style={{ fontFamily: "Bebas Neue", fontSize: "1.6rem", letterSpacing: "2px", color: "var(--accent)" }}>
+                    Spot {r.spotId}
+                  </div>
+                  <div style={{ color: "var(--text-dim)", fontSize: "0.85rem", marginTop: "0.25rem" }}>Outdoor Storage — Boat / Trailer / RV</div>
+                </div>
+                <div>
+                  {overdueDays > 0
+                    ? <span className="badge badge-red">⚠️ {overdueDays}d Overdue</span>
+                    : <span className="badge badge-green">✓ Current</span>}
+                </div>
+              </div>
+
+              <div className="form-grid" style={{ marginTop: "1.25rem" }}>
+                <div>
+                  <div className="form-label">Last Payment</div>
+                  <div style={{ marginTop: "0.25rem" }}>{formatDate(r.lastPayment)}</div>
+                </div>
+                <div>
+                  <div className="form-label">Next Payment</div>
+                  <div style={{ marginTop: "0.25rem" }}>{formatDate(r.nextPayment)}</div>
+                </div>
+                <div>
+                  <div className="form-label">Monthly Rate</div>
+                  <div style={{ marginTop: "0.25rem", color: "var(--accent)", fontWeight: 600 }}>${r.amount}/mo</div>
+                </div>
+                <div>
+                  <div className="form-label">Auto-Renew</div>
+                  <div style={{ marginTop: "0.25rem" }}>{r.autoRenew ? <span className="badge badge-green">On</span> : <span className="badge badge-red">Off</span>}</div>
+                </div>
+              </div>
+
+              {r.gateCode && (
+                <div style={{ background: "var(--glass)", border: "1px solid var(--border)", borderRadius: 10, padding: "1rem", marginTop: "1.25rem" }}>
+                  <div style={{ display: "flex", gap: "1.5rem", flexWrap: "wrap", alignItems: "flex-start" }}>
+                    <div style={{ flex: 1, minWidth: 180 }}>
+                      <div className="form-label" style={{ marginBottom: "0.5rem" }}>🔑 Gate Access Code</div>
+                      <div style={{ fontFamily: "DM Mono", fontSize: "2rem", letterSpacing: "8px", color: "var(--gold)" }}>{r.gateCode}</div>
+                      <div style={{ color: "var(--text-dim)", fontSize: "0.8rem", marginTop: "0.25rem" }}>Main Street Gate — 24/7/365</div>
+                    </div>
+                    <div style={{ flex: "0 0 auto" }}>
+                      <div className="form-label" style={{ marginBottom: "0.5rem" }}>📲 QR Code</div>
+                      <div style={{ background: "white", padding: 6, borderRadius: 8, display: "inline-block" }}>
+                        <QRCodeImage value={`USTORE:${customer.id}:${r.gateCode}:${r.spotId}`} size={72} fgColor="#0f1f36" bgColor="#ffffff" />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: "flex", gap: "0.75rem", marginTop: "1.25rem" }}>
+                <button className="btn btn-secondary btn-sm" onClick={() => toggleAutoRenew(r.id)}>
+                  {r.autoRenew ? "Disable Auto-Renew" : "Enable Auto-Renew"}
+                </button>
+                <button className="btn btn-danger btn-sm" onClick={() => cancelRental(r.id)}>Cancel Rental</button>
+              </div>
+            </div>
+          );
+        })
+      )}
+
+      {/* ── Digital Wallet Pass ── */}
+      {myRentals.length > 0 && (() => {
+        const allSpotLabels = myRentals.map(r => {
+          const spot = ALL_SPOTS.find(s => s.id === r.spotId);
+          return spot ? spot.label : r.spotId;
+        });
+        const primaryCode = myRentals[0].gateCode;
+        return (
+          <div className="card" style={{ marginTop: "1.5rem" }}>
+            <div className="card-title" style={{ marginBottom: "1.25rem" }}>📲 Digital Access Pass</div>
+            <div style={{ display: "flex", gap: "2rem", flexWrap: "wrap", alignItems: "flex-start" }}>
+              <WalletPassCard
+                customer={customer}
+                gateCode={primaryCode}
+                spotLabels={allSpotLabels}
+              />
+              <div style={{ flex: 1, minWidth: 200, color: "var(--text-dim)", fontSize: "0.875rem", paddingTop: "0.5rem" }}>
+                <p style={{ marginBottom: "0.75rem" }}>Your digital access pass contains your gate QR code and can be saved to your device or digital wallet.</p>
+                <p style={{ marginBottom: "0.75rem" }}>📱 <strong style={{ color: "var(--text)" }}>iPhone / Apple Wallet:</strong> Open the downloaded file in Safari and tap "Add to Wallet."</p>
+                <p>🤖 <strong style={{ color: "var(--text)" }}>Android / Google Wallet:</strong> Save the file and import via your wallet app.</p>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════
+// LOGIN SCREEN
+// ═══════════════════════════════════════════════════════════
+
+function AdminFinancials({ customers, rentals }) {
+  const [selectedMonth, setSelectedMonth] = useState(null); // null = overview, or a month key string
+
+  const activeRentals = rentals.filter(r => r.active);
+
+  const FISCAL_MONTHS = [
+    { key: "2025-11", label: "November",  year: "2025", fullLabel: "November 2025" },
+    { key: "2025-12", label: "December",  year: "2025", fullLabel: "December 2025" },
+    { key: "2026-01", label: "January",   year: "2026", fullLabel: "January 2026"  },
+    { key: "2026-02", label: "February",  year: "2026", fullLabel: "February 2026" },
+  ];
+  const currentMonthKey = "2026-02";
+
+  const overdueCustomerIds = new Set(
+    rentals.filter(r => r.active && daysBetween(r.nextPayment, today()) > 0).map(r => r.customerId)
+  );
+  const overdueSpotCount = rentals.filter(r => r.active && overdueCustomerIds.has(r.customerId)).length;
+  const currentSpotCount = activeRentals.length - overdueSpotCount;
+
+  const monthlyData = FISCAL_MONTHS.map(m => {
+    const isPast     = m.key < currentMonthKey;
+    const isCurrent  = m.key === currentMonthKey;
+    const spotsCollected = isPast ? activeRentals.length : currentSpotCount;
+    const collected  = spotsCollected * MONTHLY_RATE;
+    const outstanding = isCurrent ? overdueSpotCount * MONTHLY_RATE : 0;
+    return { ...m, collected, outstanding, spotsCollected, isCurrent, total: collected + outstanding };
+  });
+
+  const ytdCollected   = monthlyData.reduce((s, m) => s + m.collected,   0);
+  const ytdOutstanding = monthlyData.reduce((s, m) => s + m.outstanding, 0);
+  const ytdBilled      = ytdCollected + ytdOutstanding;
+
+  const overdueRows = rentals
+    .filter(r => r.active && daysBetween(r.nextPayment, today()) > 0)
+    .reduce((acc, r) => {
+      const ex = acc.find(a => a.customerId === r.customerId);
+      if (ex) { ex.spots++; ex.amount += r.amount; }
+      else acc.push({ customerId: r.customerId, spots: 1, amount: r.amount, nextPayment: r.nextPayment });
+      return acc;
+    }, []);
+
+  // ── Month detail drill-down view ──
+  if (selectedMonth) {
+    const m = monthlyData.find(x => x.key === selectedMonth);
+    const isPast    = m.key < currentMonthKey;
+    const isCurrent = m.isCurrent;
+
+    // Build payment rows: one row per customer who has active rentals
+    // Past months: everyone paid. Current month: overdue customers did NOT pay.
+    const paymentRows = customers
+      .map(c => {
+        const myRentals = activeRentals.filter(r => r.customerId === c.id);
+        if (myRentals.length === 0) return null;
+        const isOverdue = overdueCustomerIds.has(c.id);
+        const paid = isPast || !isOverdue;
+        const spotLabels = myRentals.map(r => {
+          const s = ALL_SPOTS.find(sp => sp.id === r.spotId);
+          return s ? s.label : r.spotId;
+        });
+        const amount = myRentals.length * MONTHLY_RATE;
+        // Payment date: for past months use lastPayment, for current month use today if paid
+        const paymentDate = paid
+          ? (isPast ? myRentals[0].lastPayment : today())
+          : null;
+        return { customer: c, myRentals, spotLabels, amount, paid, isOverdue, paymentDate };
+      })
+      .filter(Boolean)
+      .sort((a, b) => {
+        // Paid entries first, overdue at bottom
+        if (a.paid && !b.paid) return -1;
+        if (!a.paid && b.paid) return 1;
+        return a.customer.name.localeCompare(b.customer.name);
+      });
+
+    const totalPaid    = paymentRows.filter(r => r.paid).reduce((s, r) => s + r.amount, 0);
+    const totalUnpaid  = paymentRows.filter(r => !r.paid).reduce((s, r) => s + r.amount, 0);
+
+    return (
+      <div>
+        {/* Back button + title */}
+        <div style={{ display: "flex", alignItems: "center", gap: "1rem", marginBottom: "1.5rem" }}>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => setSelectedMonth(null)}
+            style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}
+          >
+            ← Back
+          </button>
+          <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.8rem", letterSpacing: "3px", color: isCurrent ? "var(--accent)" : "var(--green)" }}>
+            💰 {m.fullLabel} — Payment Detail
+          </div>
+          {isCurrent
+            ? <span style={{ background: "var(--accent)", color: "white", fontSize: "0.7rem", fontWeight: 700, padding: "0.25rem 0.6rem", borderRadius: 5, letterSpacing: "0.5px" }}>CURRENT MONTH</span>
+            : <span className="badge badge-green">✓ Closed</span>
+          }
+        </div>
+
+        {/* Month summary strip */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "1rem", marginBottom: "1.5rem" }}>
+          {[
+            { label: "Collected",    value: `$${totalPaid.toLocaleString()}`,   color: "var(--green)", border: "rgba(34,197,94,0.3)",  bg: "rgba(34,197,94,0.07)"  },
+            { label: "Outstanding",  value: `$${totalUnpaid.toLocaleString()}`, color: totalUnpaid > 0 ? "var(--red)" : "var(--text-dim)", border: totalUnpaid > 0 ? "rgba(239,68,68,0.3)" : "var(--border)", bg: totalUnpaid > 0 ? "rgba(239,68,68,0.06)" : "var(--glass)" },
+            { label: "Payments Received", value: `${paymentRows.filter(r => r.paid).length} / ${paymentRows.length}`, color: "var(--sky)", border: "rgba(56,189,248,0.3)", bg: "rgba(56,189,248,0.06)" },
+          ].map(s => (
+            <div key={s.label} style={{ background: s.bg, border: `1px solid ${s.border}`, borderRadius: 12, padding: "1.25rem" }}>
+              <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "2rem", color: s.color, letterSpacing: "2px", lineHeight: 1 }}>{s.value}</div>
+              <div style={{ fontSize: "0.72rem", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "1px", marginTop: "0.3rem" }}>{s.label}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Payment list */}
+        <div className="card">
+          <div className="card-title" style={{ marginBottom: "1.25rem" }}>
+            📋 Customer Payments — {m.fullLabel}
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Customer</th>
+                  <th>Spots</th>
+                  <th>Spots Rented</th>
+                  <th>Amount</th>
+                  <th>Payment Date</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paymentRows.map((row, idx) => (
+                  <tr key={row.customer.id} style={{ opacity: row.paid ? 1 : 0.75 }}>
+                    <td style={{ color: "var(--text-dim)", fontSize: "0.8rem" }}>{idx + 1}</td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{row.customer.name}</div>
+                      <div style={{ fontSize: "0.75rem", color: "var(--text-dim)" }}>{row.customer.email}</div>
+                    </td>
+                    <td style={{ color: "var(--text-dim)", fontSize: "0.82rem" }}>
+                      {row.myRentals.length} spot{row.myRentals.length !== 1 ? "s" : ""}
+                    </td>
+                    <td>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem" }}>
+                        {row.spotLabels.map(s => <span key={s} className="badge badge-sky" style={{ fontSize: "0.7rem" }}>{s}</span>)}
+                      </div>
+                    </td>
+                    <td>
+                      <span style={{
+                        fontFamily: "Bebas Neue, sans-serif",
+                        fontSize: "1.15rem",
+                        letterSpacing: "1px",
+                        color: row.paid ? "var(--green)" : "var(--red)",
+                      }}>
+                        ${row.amount.toLocaleString()}
+                      </span>
+                    </td>
+                    <td style={{ fontSize: "0.875rem", color: "var(--text-dim)" }}>
+                      {row.paymentDate ? formatDate(row.paymentDate) : <span style={{ color: "var(--red)" }}>—</span>}
+                    </td>
+                    <td>
+                      {row.paid
+                        ? <span className="badge badge-green" style={{ fontSize: "0.72rem" }}>✓ Paid</span>
+                        : <span className="badge badge-red" style={{ fontSize: "0.72rem" }}>⚠️ Overdue</span>
+                      }
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Footer totals */}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "2rem", marginTop: "1rem", paddingTop: "0.75rem", borderTop: "1px solid var(--border)" }}>
+            {totalUnpaid > 0 && (
+              <div style={{ textAlign: "right" }}>
+                <div style={{ fontSize: "0.7rem", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "1px" }}>Outstanding</div>
+                <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.4rem", color: "var(--red)", letterSpacing: "2px" }}>${totalUnpaid.toLocaleString()}</div>
+              </div>
+            )}
+            <div style={{ textAlign: "right" }}>
+              <div style={{ fontSize: "0.7rem", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "1px" }}>Total Collected</div>
+              <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.4rem", color: "var(--green)", letterSpacing: "2px" }}>${totalPaid.toLocaleString()}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Overview (default) ──
+  return (
+    <div>
+      <div className="card-title" style={{ marginBottom: "1.5rem" }}>💰 Financial Dashboard</div>
+
+      {/* YTD Summary Cards */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "1rem", marginBottom: "2rem" }}>
+        {[
+          { label: "YTD Revenue Collected", value: `$${ytdCollected.toLocaleString()}`,  sub: `${FISCAL_MONTHS.length} months of operation`, color: "var(--green)", border: "rgba(34,197,94,0.3)",   bg: "rgba(34,197,94,0.07)"  },
+          { label: "Outstanding Balance",   value: `$${ytdOutstanding.toLocaleString()}`, sub: `${overdueSpotCount} spots unpaid this month`,  color: "var(--red)",   border: "rgba(239,68,68,0.3)",  bg: "rgba(239,68,68,0.06)"  },
+          { label: "Total Billed YTD",      value: `$${ytdBilled.toLocaleString()}`,      sub: `${activeRentals.length} spots × $${MONTHLY_RATE}/mo`, color: "var(--gold)", border: "rgba(245,158,11,0.3)", bg: "rgba(245,158,11,0.06)" },
+        ].map(s => (
+          <div key={s.label} style={{ background: s.bg, border: `1px solid ${s.border}`, borderRadius: 14, padding: "1.5rem" }}>
+            <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "2.4rem", color: s.color, letterSpacing: "2px", lineHeight: 1 }}>{s.value}</div>
+            <div style={{ fontFamily: "Bebas Neue, sans-serif", letterSpacing: "1.5px", fontSize: "0.85rem", color: s.color, marginTop: "0.4rem", opacity: 0.9 }}>{s.label}</div>
+            <div style={{ fontSize: "0.75rem", color: "var(--text-dim)", marginTop: "0.25rem" }}>{s.sub}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Monthly Columns — each is a clickable button */}
+      <div className="card" style={{ marginBottom: "1.5rem" }}>
+        <div className="card-title" style={{ marginBottom: "0.5rem" }}>📅 Monthly Rent Collections</div>
+        <div style={{ fontSize: "0.78rem", color: "var(--text-dim)", marginBottom: "1.25rem" }}>Click any month to view detailed payment records.</div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "1rem" }}>
+          {monthlyData.map(m => {
+            const collectedPct = m.total > 0 ? (m.collected / m.total) * 100 : 100;
+            return (
+              <div
+                key={m.key}
+                onClick={() => setSelectedMonth(m.key)}
+                style={{
+                  background: m.isCurrent ? "rgba(249,115,22,0.05)" : "var(--glass)",
+                  border: `1px solid ${m.isCurrent ? "rgba(249,115,22,0.3)" : "var(--border)"}`,
+                  borderRadius: 12,
+                  padding: "1.25rem",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.9rem",
+                  cursor: "pointer",
+                  transition: "all 0.16s ease",
+                  position: "relative",
+                  overflow: "hidden",
+                }}
+                onMouseEnter={e => {
+                  e.currentTarget.style.transform = "translateY(-3px)";
+                  e.currentTarget.style.boxShadow = m.isCurrent
+                    ? "0 8px 24px rgba(249,115,22,0.2)"
+                    : "0 8px 24px rgba(0,0,0,0.25)";
+                  e.currentTarget.style.borderColor = m.isCurrent ? "rgba(249,115,22,0.7)" : "rgba(56,189,248,0.4)";
+                }}
+                onMouseLeave={e => {
+                  e.currentTarget.style.transform = "translateY(0)";
+                  e.currentTarget.style.boxShadow = "none";
+                  e.currentTarget.style.borderColor = m.isCurrent ? "rgba(249,115,22,0.3)" : "var(--border)";
+                }}
+              >
+                {/* "View Detail" hover hint */}
+                <div style={{ position: "absolute", top: 10, right: 10, fontSize: "0.65rem", color: "var(--text-dim)", letterSpacing: "0.5px", opacity: 0.7 }}>
+                  View →
+                </div>
+
+                {/* Month header */}
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", paddingRight: "2rem" }}>
+                  <div>
+                    <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.25rem", letterSpacing: "2px", color: m.isCurrent ? "var(--accent)" : "var(--text)" }}>
+                      {m.label}
+                    </div>
+                    <div style={{ fontSize: "0.72rem", color: "var(--text-dim)", marginTop: "-2px" }}>{m.year}</div>
+                  </div>
+                  {m.isCurrent
+                    ? <span style={{ background: "var(--accent)", color: "white", fontSize: "0.65rem", fontWeight: 700, padding: "0.2rem 0.5rem", borderRadius: 5, letterSpacing: "0.5px" }}>CURRENT</span>
+                    : <span className="badge badge-green" style={{ fontSize: "0.68rem" }}>✓ Closed</span>
+                  }
+                </div>
+
+                <div style={{ height: 1, background: "var(--border)" }} />
+
+                {/* Collected */}
+                <div>
+                  <div style={{ fontSize: "0.7rem", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "1.5px", marginBottom: "0.35rem" }}>Rent Collected</div>
+                  <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "2rem", color: "var(--green)", letterSpacing: "1px", lineHeight: 1 }}>
+                    ${m.collected.toLocaleString()}
+                  </div>
+                  <div style={{ fontSize: "0.75rem", color: "var(--text-dim)", marginTop: "0.2rem" }}>
+                    {m.spotsCollected} spots × ${MONTHLY_RATE}
+                  </div>
+                </div>
+
+                {/* Collection progress bar */}
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.7rem", color: "var(--text-dim)", marginBottom: "0.3rem" }}>
+                    <span>Collection Rate</span>
+                    <span style={{ color: collectedPct === 100 ? "var(--green)" : "var(--gold)", fontWeight: 600 }}>{Math.round(collectedPct)}%</span>
+                  </div>
+                  <div style={{ height: 8, background: "var(--border)", borderRadius: 99, overflow: "hidden" }}>
+                    <div style={{
+                      height: "100%",
+                      width: `${collectedPct}%`,
+                      background: collectedPct === 100
+                        ? "linear-gradient(90deg, var(--green), #16a34a)"
+                        : "linear-gradient(90deg, var(--gold), #d97706)",
+                      borderRadius: 99,
+                      transition: "width 0.5s ease",
+                    }} />
+                  </div>
+                </div>
+
+                {/* Outstanding */}
+                {m.outstanding > 0 && (
+                  <div style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.22)", borderRadius: 8, padding: "0.75rem" }}>
+                    <div style={{ fontSize: "0.68rem", color: "rgba(239,68,68,0.8)", textTransform: "uppercase", letterSpacing: "1px", marginBottom: "0.2rem" }}>Outstanding</div>
+                    <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.4rem", color: "var(--red)", letterSpacing: "1px" }}>${m.outstanding.toLocaleString()}</div>
+                    <div style={{ fontSize: "0.72rem", color: "rgba(239,68,68,0.6)", marginTop: "0.1rem" }}>{overdueSpotCount} spots unpaid</div>
+                  </div>
+                )}
+
+                {/* Full paid badge */}
+                {!m.isCurrent && (
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.78rem", color: "var(--green)" }}>
+                    <span>✓</span>
+                    <span>All {m.total / MONTHLY_RATE} spots paid in full</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Overdue Accounts Detail */}
+      {overdueRows.length > 0 && (
+        <div className="card">
+          <div className="card-title" style={{ color: "var(--red)", marginBottom: "1.25rem" }}>⚠️ Overdue Accounts — February 2026</div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Customer</th>
+                  <th>Contact</th>
+                  <th>Spots Rented</th>
+                  <th>Monthly Rate</th>
+                  <th>Amount Due</th>
+                  <th>Due Date</th>
+                  <th>Days Overdue</th>
+                </tr>
+              </thead>
+              <tbody>
+                {overdueRows.map(row => {
+                  const cust = customers.find(c => c.id === row.customerId);
+                  const days = daysBetween(row.nextPayment, today());
+                  const mySpots = rentals
+                    .filter(r => r.active && r.customerId === row.customerId)
+                    .map(r => { const s = ALL_SPOTS.find(sp => sp.id === r.spotId); return s ? s.label : r.spotId; });
+                  return (
+                    <tr key={row.customerId}>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{cust?.name || "—"}</div>
+                        <div style={{ fontSize: "0.75rem", color: "var(--text-dim)" }}>{cust?.email}</div>
+                      </td>
+                      <td style={{ color: "var(--text-dim)", fontSize: "0.82rem" }}>
+                        <div>{cust?.phone}</div>
+                        <div>{cust?.paymentMethod} ···· {cust?.cardLast4}</div>
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem" }}>
+                          {mySpots.map(s => <span key={s} className="badge badge-sky">{s}</span>)}
+                        </div>
+                      </td>
+                      <td style={{ color: "var(--text-dim)" }}>${MONTHLY_RATE}/spot</td>
+                      <td>
+                        <span style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.2rem", color: "var(--red)", letterSpacing: "1px" }}>
+                          ${row.amount.toLocaleString()}
+                        </span>
+                      </td>
+                      <td style={{ color: "var(--text-dim)", fontSize: "0.875rem" }}>{formatDate(row.nextPayment)}</td>
+                      <td><span className="badge badge-red">⚠️ {days} days</span></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "1rem", paddingTop: "0.75rem", borderTop: "1px solid var(--border)" }}>
+            <div style={{ textAlign: "right" }}>
+              <div style={{ fontSize: "0.75rem", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "1px" }}>Total Outstanding</div>
+              <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.8rem", color: "var(--red)", letterSpacing: "2px" }}>${ytdOutstanding.toLocaleString()}</div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════
+// PUBLIC HOMEPAGE
+// ═══════════════════════════════════════════════════════════
+
+function HomePage({ onGetStarted, onAdminLogin }) {
+  const features = [
+    { icon: "🚤", title: "Boats",    desc: "Safe, secure outdoor storage for vessels of all sizes. Drive-up access 24/7." },
+    { icon: "🏕️", title: "RVs",      desc: "Spacious spots built for Class A, B & C motorhomes and travel trailers." },
+    { icon: "🚛", title: "Trailers", desc: "Utility, flatbed, enclosed — we handle them all with easy-in, easy-out access." },
+  ];
+
+  return (
+    <div style={{
+      minHeight: "100vh",
+      background: "linear-gradient(160deg, #06111f 0%, #0a1e38 40%, #0d2545 100%)",
+      fontFamily: "'DM Sans', sans-serif",
+      color: "#e2e8f0",
+      overflowX: "hidden",
+    }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@400;500;600&display=swap');
+
+        .hp-grain {
+          position: fixed; inset: 0; pointer-events: none; z-index: 0;
+          background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
+          opacity: 0.4;
+        }
+        .hp-grid {
+          position: fixed; inset: 0; pointer-events: none; z-index: 0;
+          background-image:
+            linear-gradient(rgba(249,115,22,0.04) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(249,115,22,0.04) 1px, transparent 1px);
+          background-size: 60px 60px;
+        }
+        .hp-glow {
+          position: fixed; top: -20vh; left: 50%; transform: translateX(-50%);
+          width: 80vw; height: 60vh;
+          background: radial-gradient(ellipse, rgba(249,115,22,0.08) 0%, transparent 70%);
+          pointer-events: none; z-index: 0;
+        }
+        @keyframes hp-float {
+          0%, 100% { transform: translateY(0px) rotate(-1deg); }
+          50% { transform: translateY(-18px) rotate(1deg); }
+        }
+        @keyframes hp-fade-up {
+          from { opacity: 0; transform: translateY(32px); }
+          to   { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes hp-pulse-ring {
+          0%   { transform: scale(1);   opacity: 0.6; }
+          100% { transform: scale(1.5); opacity: 0; }
+        }
+        .hp-hero-badge {
+          display: inline-flex; align-items: center; gap: 0.5rem;
+          background: rgba(249,115,22,0.1); border: 1px solid rgba(249,115,22,0.3);
+          border-radius: 99px; padding: 0.4rem 1rem; font-size: 0.78rem;
+          letter-spacing: 1.5px; text-transform: uppercase; color: #f97316;
+          margin-bottom: 1.5rem; animation: hp-fade-up 0.6s ease both;
+        }
+        .hp-hero-title {
+          font-family: 'Bebas Neue', sans-serif;
+          font-size: clamp(3.5rem, 10vw, 7rem);
+          letter-spacing: 4px; line-height: 0.95;
+          background: linear-gradient(135deg, #ffffff 30%, #f97316 70%, #fbbf24 100%);
+          -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+          animation: hp-fade-up 0.7s 0.1s ease both;
+        }
+        .hp-hero-sub {
+          font-size: clamp(1rem, 2.5vw, 1.25rem); color: #94a3b8;
+          max-width: 520px; line-height: 1.7;
+          animation: hp-fade-up 0.7s 0.2s ease both;
+        }
+        .hp-cta {
+          display: inline-flex; align-items: center; gap: 0.6rem;
+          background: linear-gradient(135deg, #f97316, #ea580c);
+          color: white; font-family: 'Bebas Neue', sans-serif;
+          font-size: 1.3rem; letter-spacing: 3px;
+          padding: 1rem 2.5rem; border-radius: 12px; border: none;
+          cursor: pointer; position: relative; overflow: hidden;
+          transition: all 0.2s ease;
+          box-shadow: 0 8px 32px rgba(249,115,22,0.35);
+          animation: hp-fade-up 0.7s 0.3s ease both;
+        }
+        .hp-cta:hover { transform: translateY(-3px); box-shadow: 0 14px 40px rgba(249,115,22,0.5); }
+        .hp-cta::after {
+          content: ''; position: absolute; inset: 0;
+          background: linear-gradient(135deg, rgba(255,255,255,0.15), transparent);
+          pointer-events: none;
+        }
+        .hp-secondary-link {
+          background: none; border: 1px solid rgba(255,255,255,0.15);
+          color: #94a3b8; font-family: 'DM Sans', sans-serif;
+          font-size: 0.9rem; padding: 0.75rem 1.75rem;
+          border-radius: 10px; cursor: pointer;
+          transition: all 0.2s; letter-spacing: 0.5px;
+          animation: hp-fade-up 0.7s 0.35s ease both;
+        }
+        .hp-secondary-link:hover { border-color: rgba(255,255,255,0.3); color: white; background: rgba(255,255,255,0.05); }
+        .hp-feature-card {
+          background: rgba(255,255,255,0.03);
+          border: 1px solid rgba(255,255,255,0.08);
+          border-radius: 20px; padding: 2rem;
+          transition: all 0.22s ease;
+          animation: hp-fade-up 0.7s 0.5s ease both;
+        }
+        .hp-feature-card:hover {
+          background: rgba(249,115,22,0.06);
+          border-color: rgba(249,115,22,0.25);
+          transform: translateY(-4px);
+          box-shadow: 0 12px 32px rgba(0,0,0,0.3);
+        }
+        .hp-stat { animation: hp-fade-up 0.7s 0.45s ease both; }
+        .hp-vehicle-art {
+          font-size: clamp(6rem, 16vw, 12rem); line-height: 1;
+          animation: hp-float 6s ease-in-out infinite;
+          filter: drop-shadow(0 20px 60px rgba(249,115,22,0.2));
+        }
+        .hp-nav { 
+          position: relative; z-index: 10;
+          display: flex; justify-content: space-between; align-items: center;
+          padding: 1.5rem 2rem;
+          border-bottom: 1px solid rgba(255,255,255,0.06);
+        }
+        .hp-nav-logo {
+          font-family: 'Bebas Neue', sans-serif; font-size: 1.8rem; letter-spacing: 3px;
+          background: linear-gradient(135deg, #f97316, #fbbf24);
+          -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+        }
+        .hp-ring {
+          position: absolute; border-radius: 50%;
+          border: 1px solid rgba(249,115,22,0.15);
+          animation: hp-pulse-ring 3s ease-out infinite;
+          pointer-events: none;
+        }
+        .hp-divider { height: 1px; background: linear-gradient(90deg, transparent, rgba(249,115,22,0.2), transparent); margin: 0 2rem; }
+      `}</style>
+
+      {/* Background effects */}
+      <div className="hp-grain" />
+      <div className="hp-grid" />
+      <div className="hp-glow" />
+
+      {/* Nav bar */}
+      <nav className="hp-nav">
+        <div className="hp-nav-logo">U-Store Express</div>
+        <div style={{ display: "flex", gap: "0.75rem" }}>
+          <button className="hp-secondary-link" style={{ animation: "none" }} onClick={onGetStarted}>Sign In</button>
+          <button className="hp-cta" style={{ animation: "none", fontSize: "0.9rem", padding: "0.65rem 1.5rem", letterSpacing: "2px" }} onClick={onGetStarted}>
+            Rent a Spot
+          </button>
+        </div>
+      </nav>
+
+      {/* Hero */}
+      <div style={{
+        position: "relative", zIndex: 1,
+        display: "grid", gridTemplateColumns: "1fr 1fr",
+        alignItems: "center", gap: "2rem",
+        maxWidth: 1100, margin: "0 auto",
+        padding: "5rem 2rem 4rem",
+      }}>
+        {/* Left: copy */}
+        <div>
+          <div className="hp-hero-badge">
+            <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#4ade80", display: "inline-block" }} />
+            Now Accepting New Rentals
+          </div>
+          <div className="hp-hero-title">
+            YOUR BOAT.<br />YOUR RV.<br />SAFE & SECURE.
+          </div>
+          <p className="hp-hero-sub" style={{ marginTop: "1.5rem" }}>
+            Springfield's premier outdoor storage facility for boats, RVs, and trailers.
+            Drive-up access, 24/7 gate entry, and flexible month-to-month rentals.
+          </p>
+          <div style={{ display: "flex", gap: "1rem", marginTop: "2.5rem", flexWrap: "wrap", alignItems: "center" }}>
+            <button className="hp-cta" onClick={onGetStarted}>
+              Get Started →
+            </button>
+            <button className="hp-secondary-link" onClick={onGetStarted}>
+              Sign In to My Account
+            </button>
+          </div>
+          {/* Trust badges */}
+          <div style={{ display: "flex", gap: "1.5rem", marginTop: "2.5rem", flexWrap: "wrap" }}>
+            {["🔒 Secure Facility", "📍 Springfield, IL", "💳 Month-to-Month"].map(b => (
+              <div key={b} style={{ fontSize: "0.78rem", color: "#64748b", display: "flex", alignItems: "center", gap: "0.3rem" }}>
+                {b}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Right: floating vehicle art */}
+        <div style={{ position: "relative", textAlign: "center" }}>
+          {/* Pulse rings */}
+          <div className="hp-ring" style={{ width: 320, height: 320, top: "50%", left: "50%", transform: "translate(-50%,-50%)", animationDelay: "0s" }} />
+          <div className="hp-ring" style={{ width: 400, height: 400, top: "50%", left: "50%", transform: "translate(-50%,-50%)", animationDelay: "1s" }} />
+          <div className="hp-ring" style={{ width: 480, height: 480, top: "50%", left: "50%", transform: "translate(-50%,-50%)", animationDelay: "2s" }} />
+          <div className="hp-vehicle-art">🚤</div>
+          <div style={{ marginTop: "1rem", display: "flex", justifyContent: "center", gap: "1.5rem" }}>
+            {["🏕️", "🚛"].map((v, i) => (
+              <div key={v} style={{
+                fontSize: "2.5rem",
+                animation: `hp-float ${5 + i}s ${i * 0.8}s ease-in-out infinite`,
+                filter: "drop-shadow(0 8px 20px rgba(249,115,22,0.15))",
+              }}>{v}</div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="hp-divider" />
+
+      {/* Stats strip */}
+      <div style={{
+        position: "relative", zIndex: 1,
+        display: "grid", gridTemplateColumns: "repeat(3, 1fr)",
+        gap: "1px", maxWidth: 800, margin: "0 auto",
+        padding: "3rem 2rem",
+      }}>
+        {[
+          { value: "50",    label: "Storage Spots" },
+          { value: "24/7",  label: "Gate Access"   },
+          { value: "$89",   label: "Per Month"     },
+        ].map((s, i) => (
+          <div key={s.label} className="hp-stat" style={{
+            textAlign: "center", padding: "1.5rem",
+            borderRight: i < 2 ? "1px solid rgba(255,255,255,0.07)" : "none",
+            animationDelay: `${0.45 + i * 0.08}s`,
+          }}>
+            <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "3rem", letterSpacing: "3px", color: "#f97316", lineHeight: 1 }}>
+              {s.value}
+            </div>
+            <div style={{ fontSize: "0.78rem", color: "#64748b", textTransform: "uppercase", letterSpacing: "2px", marginTop: "0.4rem" }}>
+              {s.label}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="hp-divider" />
+
+      {/* Features */}
+      <div style={{ position: "relative", zIndex: 1, maxWidth: 1100, margin: "0 auto", padding: "4rem 2rem" }}>
+        <div style={{ textAlign: "center", marginBottom: "3rem" }}>
+          <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "clamp(2rem,5vw,3.5rem)", letterSpacing: "3px", color: "white" }}>
+            WHAT WE STORE
+          </div>
+          <p style={{ color: "#64748b", marginTop: "0.5rem", fontSize: "0.95rem" }}>
+            Spacious outdoor spots built for oversized vehicles — easy in, easy out.
+          </p>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "1.25rem" }}>
+          {features.map((f, i) => (
+            <div key={f.title} className="hp-feature-card" style={{ animationDelay: `${0.5 + i * 0.1}s` }}>
+              <div style={{ fontSize: "2.5rem", marginBottom: "1rem" }}>{f.icon}</div>
+              <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "1.5rem", letterSpacing: "2px", color: "white", marginBottom: "0.6rem" }}>
+                {f.title}
+              </div>
+              <p style={{ color: "#64748b", fontSize: "0.9rem", lineHeight: 1.7, margin: 0 }}>{f.desc}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="hp-divider" />
+
+      {/* CTA banner */}
+      <div style={{
+        position: "relative", zIndex: 1,
+        textAlign: "center", padding: "5rem 2rem",
+        background: "linear-gradient(135deg, rgba(249,115,22,0.05), transparent, rgba(249,115,22,0.05))",
+      }}>
+        <div style={{ fontFamily: "Bebas Neue, sans-serif", fontSize: "clamp(2rem,5vw,3rem)", letterSpacing: "3px", color: "white", marginBottom: "1rem" }}>
+          READY TO RESERVE YOUR SPOT?
+        </div>
+        <p style={{ color: "#64748b", marginBottom: "2rem", fontSize: "1rem" }}>
+          Spots are filling fast. Reserve online in under 2 minutes.
+        </p>
+        <button className="hp-cta" style={{ fontSize: "1.2rem", padding: "1rem 3rem" }} onClick={onGetStarted}>
+          Get Started — It's Free →
+        </button>
+      </div>
+
+      {/* Footer */}
+      <div style={{
+        position: "relative", zIndex: 1,
+        borderTop: "1px solid rgba(255,255,255,0.06)",
+        padding: "2rem",
+        display: "flex", justifyContent: "space-between", alignItems: "center",
+        flexWrap: "wrap", gap: "1rem",
+        maxWidth: 1100, margin: "0 auto",
+      }}>
+        <div className="hp-nav-logo" style={{ fontSize: "1.3rem" }}>U-Store Express</div>
+        <div style={{ color: "#334155", fontSize: "0.78rem" }}>
+          © 2026 U-Store Express · Springfield, IL · (217) 555-0100
+        </div>
+        <div style={{ display: "flex", gap: "1.25rem", alignItems: "center" }}>
+          <button
+            onClick={onGetStarted}
+            style={{ background: "none", border: "none", color: "#334155", fontSize: "0.78rem", cursor: "pointer", textDecoration: "underline" }}
+          >
+            Customer Login
+          </button>
+          <span style={{ color: "#1e293b", fontSize: "0.78rem" }}>·</span>
+          <button
+            onClick={onAdminLogin}
+            style={{ background: "none", border: "none", color: "#1e293b", fontSize: "0.72rem", cursor: "pointer", letterSpacing: "0.3px" }}
+          >
+            Staff
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════
+// PUBLIC LOGIN SCREEN — customer-facing only, no admin tab
+// ═══════════════════════════════════════════════════════════
+
+function PublicLoginScreen({ customers, setCustomers, onLogin, onBack }) {
+  const [form, setForm] = useState({ username: "", password: "" });
+  const [regForm, setRegForm] = useState({ username: "", password: "", confirm: "" });
+  const [error, setError] = useState("");
+  const [showReg, setShowReg] = useState(false);
+
+  const handleLogin = () => {
+    setError("");
+    const found = customers.find(c => c.username === form.username && c.password === form.password);
+    if (found) {
+      onLogin(found);
+    } else {
+      setError("Username or password is incorrect.");
+    }
+  };
+
+  const handleRegister = () => {
+    setError("");
+    if (!regForm.username || !regForm.password) { setError("Please fill in all fields."); return; }
+    if (regForm.password !== regForm.confirm) { setError("Passwords do not match."); return; }
+    if (customers.find(c => c.username === regForm.username)) { setError("Username already taken."); return; }
+    const newCustomer = {
+      id: Date.now().toString(), username: regForm.username, password: regForm.password,
+      role: "customer", createdAt: today(), profileComplete: false,
+    };
+    setCustomers(prev => [...prev, newCustomer]);
+    onLogin(newCustomer);
+  };
+
+  return (
+    <div className="login-screen">
+      <div className="login-bg-pattern" />
+      <div className="login-card">
+        {/* Back to homepage */}
+        <button
+          onClick={onBack}
+          style={{
+            position: "absolute", top: "1.25rem", left: "1.25rem",
+            background: "none", border: "none", color: "var(--text-dim)",
+            cursor: "pointer", fontSize: "0.82rem", display: "flex",
+            alignItems: "center", gap: "0.3rem", padding: 0,
+          }}
+        >
+          ← Home
+        </button>
+
+        <div className="login-logo">U-Store Express</div>
+        <div className="login-subtitle">OUTDOOR STORAGE FOR BOATS, TRAILERS & RVs</div>
+
+        {!showReg ? (
+          <>
+            <div style={{ fontFamily: "Bebas Neue", letterSpacing: "2px", marginBottom: "1.5rem", color: "var(--sky)", textAlign: "center", fontSize: "1.1rem" }}>
+              Customer Sign In
+            </div>
+            <div className="form-group" style={{ marginBottom: "1rem" }}>
+              <label className="form-label">Username</label>
+              <input className="form-input" value={form.username}
+                onChange={e => setForm(p => ({ ...p, username: e.target.value }))}
+                onKeyDown={e => e.key === "Enter" && handleLogin()}
+                autoComplete="username" placeholder="Enter your username" />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Password</label>
+              <input className="form-input" type="password" value={form.password}
+                onChange={e => setForm(p => ({ ...p, password: e.target.value }))}
+                onKeyDown={e => e.key === "Enter" && handleLogin()}
+                autoComplete="current-password" placeholder="Enter your password" />
+            </div>
+            {error && <div className="error-msg">{error}</div>}
+            <div className="form-actions">
+              <button className="btn btn-primary btn-lg" onClick={handleLogin}>Sign In</button>
+              <button className="btn btn-secondary" onClick={() => { setShowReg(true); setError(""); }}>
+                Create New Account →
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div style={{ fontFamily: "Bebas Neue", letterSpacing: "2px", marginBottom: "1rem", color: "var(--sky)" }}>
+              New Customer Registration
+            </div>
+            {[
+              ["username", "Choose Username", "text",     "Pick a unique username"],
+              ["password", "Password",        "password", "At least 6 characters"],
+              ["confirm",  "Confirm Password","password", "Re-enter your password"],
+            ].map(([k, l, t, ph]) => (
+              <div className="form-group" key={k} style={{ marginBottom: "0.75rem" }}>
+                <label className="form-label">{l}</label>
+                <input className="form-input" type={t} placeholder={ph}
+                  value={regForm[k]}
+                  onChange={e => setRegForm(p => ({ ...p, [k]: e.target.value }))} />
+              </div>
+            ))}
+            {error && <div className="error-msg">{error}</div>}
+            <div className="form-actions">
+              <button className="btn btn-primary btn-lg" onClick={handleRegister}>
+                Create Account & Continue
+              </button>
+              <button className="btn btn-secondary" onClick={() => { setShowReg(false); setError(""); }}>
+                ← Back to Sign In
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════
+// INTERNAL LOGIN SCREEN — admin + customer, used for direct app access
+// ═══════════════════════════════════════════════════════════
+function LoginScreen({ customers, setCustomers, onLogin }) {
+  const [tab, setTab] = useState("customer");
+  const [form, setForm] = useState({ username: "", password: "" });
+  const [regForm, setRegForm] = useState({ username: "", password: "", confirm: "" });
+  const [error, setError] = useState("");
+  const [showReg, setShowReg] = useState(false);
+
+  const handleLogin = () => {
+    setError("");
+    if (tab === "admin") {
+      if (form.username === ADMIN_USER.username && form.password === ADMIN_USER.password) {
+        onLogin(ADMIN_USER);
+      } else {
+        setError("Invalid administrator credentials.");
+      }
+    } else {
+      const found = customers.find(c => c.username === form.username && c.password === form.password);
+      if (found) {
+        onLogin(found);
+      } else {
+        setError("Username or password is incorrect.");
+      }
+    }
+  };
+
+  const handleRegister = () => {
+    setError("");
+    if (!regForm.username || !regForm.password) { setError("Please fill in all fields."); return; }
+    if (regForm.password !== regForm.confirm) { setError("Passwords do not match."); return; }
+    if (customers.find(c => c.username === regForm.username)) { setError("Username already taken."); return; }
+    const newCustomer = {
+      id: Date.now().toString(),
+      username: regForm.username,
+      password: regForm.password,
+      role: "customer",
+      createdAt: today(),
+      profileComplete: false,
+    };
+    setCustomers(prev => [...prev, newCustomer]);
+    onLogin(newCustomer);
+  };
+
+  return (
+    <div className="login-screen">
+      <div className="login-bg-pattern" />
+      <div className="login-card">
+        <div className="login-logo">U-Store Express</div>
+        <div className="login-subtitle">OUTDOOR STORAGE FOR BOATS, TRAILERS & RVs</div>
+
+        <div className="tab-switch">
+          <button className={tab === "customer" ? "active" : ""} onClick={() => { setTab("customer"); setError(""); setShowReg(false); }}>
+            👤 Customer
+          </button>
+          <button className={tab === "admin" ? "active" : ""} onClick={() => { setTab("admin"); setError(""); setShowReg(false); }}>
+            🛡️ Admin
+          </button>
+        </div>
+
+        {tab === "admin" || !showReg ? (
+          <>
+            <div className="form-group" style={{ marginBottom: "1rem" }}>
+              <label className="form-label">Username</label>
+              <input className="form-input" value={form.username} onChange={e => setForm(p => ({ ...p, username: e.target.value }))}
+                onKeyDown={e => e.key === "Enter" && handleLogin()} autoComplete="username" />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Password</label>
+              <input className="form-input" type="password" value={form.password} onChange={e => setForm(p => ({ ...p, password: e.target.value }))}
+                onKeyDown={e => e.key === "Enter" && handleLogin()} autoComplete="current-password" />
+            </div>
+            {error && <div className="error-msg">{error}</div>}
+            <div className="form-actions">
+              <button className="btn btn-primary btn-lg" onClick={handleLogin}>Sign In</button>
+              {tab === "customer" && <button className="btn btn-secondary" onClick={() => { setShowReg(true); setError(""); }}>Create New Account →</button>}
+            </div>
+          </>
+        ) : (
+          <>
+            <div style={{ fontFamily: "Bebas Neue", letterSpacing: "2px", marginBottom: "1rem", color: "var(--sky)" }}>New Customer Registration</div>
+            {[["username", "Choose Username", "text"], ["password", "Password", "password"], ["confirm", "Confirm Password", "password"]].map(([k, l, t]) => (
+              <div className="form-group" key={k} style={{ marginBottom: "0.75rem" }}>
+                <label className="form-label">{l}</label>
+                <input className="form-input" type={t} value={regForm[k]} onChange={e => setRegForm(p => ({ ...p, [k]: e.target.value }))} />
+              </div>
+            ))}
+            {error && <div className="error-msg">{error}</div>}
+            <div className="form-actions">
+              <button className="btn btn-primary btn-lg" onClick={handleRegister}>Create Account & Continue</button>
+              <button className="btn btn-secondary" onClick={() => { setShowReg(false); setError(""); }}>← Back to Sign In</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════
+// SEED DATA — 16 customers, 45 spots rented (90% occupancy)
+// All current except seed-015 (Gary Johnson) and seed-016 (Nancy Thomas)
+// ═══════════════════════════════════════════════════════════
+
+const SEED_CUSTOMERS = [
+  { id:"seed-001", username:"jharrison",  password:"pass1",  role:"customer", name:"James Harrison",    email:"j.harrison@email.com",    phone:"(217) 555-0142", address:"482 Elmwood Dr, Springfield, IL 62704",       vehicleType:"Boat",    vehicleMake:"Sea Ray 240 Sundeck",          vehicleYear:"2019", paymentMethod:"Credit Card",         cardLast4:"4821", profileComplete:true, createdAt:"2025-09-01" },
+  { id:"seed-002", username:"mwallace",   password:"pass2",  role:"customer", name:"Margaret Wallace",  email:"mwallace@homemail.net",    phone:"(217) 555-0389", address:"1107 Prairie View Ln, Springfield, IL 62702", vehicleType:"RV",      vehicleMake:"Winnebago Voyage 35F",         vehicleYear:"2021", paymentMethod:"Credit Card",         cardLast4:"7734", profileComplete:true, createdAt:"2025-10-15" },
+  { id:"seed-003", username:"rtaylor",    password:"pass3",  role:"customer", name:"Robert Taylor",     email:"r.taylor@outlook.com",    phone:"(217) 555-0211", address:"319 Briar Creek Rd, Springfield, IL 62703",   vehicleType:"Boat",    vehicleMake:"Tracker Pro 175",              vehicleYear:"2020", paymentMethod:"Credit Card",         cardLast4:"3310", profileComplete:true, createdAt:"2025-09-10" },
+  { id:"seed-004", username:"lpetersen",  password:"pass4",  role:"customer", name:"Linda Petersen",    email:"linda.p@gmail.com",       phone:"(217) 555-0477", address:"54 Maple Glen Ct, Springfield, IL 62704",     vehicleType:"Trailer", vehicleMake:"Big Tex 14TL",                 vehicleYear:"2022", paymentMethod:"Debit Card",          cardLast4:"9902", profileComplete:true, createdAt:"2025-09-18" },
+  { id:"seed-005", username:"dmcintyre",  password:"pass5",  role:"customer", name:"David McIntyre",    email:"dmcintyre@icloud.com",    phone:"(217) 555-0634", address:"801 Clearwater Blvd, Springfield, IL 62701",  vehicleType:"RV",      vehicleMake:"Forest River Cherokee 274RK",  vehicleYear:"2018", paymentMethod:"ACH / Bank Transfer", cardLast4:"1147", profileComplete:true, createdAt:"2025-09-22" },
+  { id:"seed-006", username:"smorgan",    password:"pass6",  role:"customer", name:"Susan Morgan",      email:"s.morgan@yahoo.com",      phone:"(217) 555-0528", address:"220 Ridgeview Terrace, Springfield, IL 62702", vehicleType:"Boat",    vehicleMake:"Lund 1875 Impact",             vehicleYear:"2017", paymentMethod:"Credit Card",         cardLast4:"6641", profileComplete:true, createdAt:"2025-10-01" },
+  { id:"seed-007", username:"bfoster",    password:"pass7",  role:"customer", name:"Brian Foster",      email:"bfoster@hotmail.com",     phone:"(217) 555-0319", address:"1423 Sunset Ridge Dr, Springfield, IL 62704", vehicleType:"Trailer", vehicleMake:"PJ Trailers 20ft Flatbed",     vehicleYear:"2021", paymentMethod:"Credit Card",         cardLast4:"8823", profileComplete:true, createdAt:"2025-10-08" },
+  { id:"seed-008", username:"knguyen",    password:"pass8",  role:"customer", name:"Karen Nguyen",      email:"k.nguyen@gmail.com",      phone:"(217) 555-0751", address:"678 Foxrun Lane, Springfield, IL 62703",      vehicleType:"RV",      vehicleMake:"Airstream Classic 33FB",       vehicleYear:"2023", paymentMethod:"Credit Card",         cardLast4:"5509", profileComplete:true, createdAt:"2025-10-12" },
+  { id:"seed-009", username:"tcrawford",  password:"pass9",  role:"customer", name:"Thomas Crawford",   email:"tcrawford@email.com",     phone:"(217) 555-0862", address:"92 Willowbrook Ave, Springfield, IL 62701",   vehicleType:"Boat",    vehicleMake:"Chaparral 21 H2O",             vehicleYear:"2016", paymentMethod:"Debit Card",          cardLast4:"2278", profileComplete:true, createdAt:"2025-10-20" },
+  { id:"seed-010", username:"arobinson",  password:"pass10", role:"customer", name:"Angela Robinson",   email:"angela.r@outlook.com",    phone:"(217) 555-0193", address:"445 Crestwood Dr, Springfield, IL 62704",     vehicleType:"Trailer", vehicleMake:"Load Rite 22ft Bunk",          vehicleYear:"2020", paymentMethod:"Credit Card",         cardLast4:"4417", profileComplete:true, createdAt:"2025-10-28" },
+  { id:"seed-011", username:"jwhite",     password:"pass11", role:"customer", name:"Jason White",       email:"jwhite77@gmail.com",      phone:"(217) 555-0944", address:"37 Pinehurst Cir, Springfield, IL 62702",     vehicleType:"RV",      vehicleMake:"Coachmen Leprechaun 260DS",    vehicleYear:"2019", paymentMethod:"ACH / Bank Transfer", cardLast4:"7730", profileComplete:true, createdAt:"2025-11-03" },
+  { id:"seed-012", username:"pchang",     password:"pass12", role:"customer", name:"Patricia Chang",    email:"pchang@icloud.com",       phone:"(217) 555-0386", address:"1560 Oak Hollow Rd, Springfield, IL 62703",   vehicleType:"Boat",    vehicleMake:"Boston Whaler 170 Montauk",    vehicleYear:"2022", paymentMethod:"Credit Card",         cardLast4:"1193", profileComplete:true, createdAt:"2025-11-10" },
+  { id:"seed-013", username:"mgarcia",    password:"pass13", role:"customer", name:"Michael Garcia",    email:"m.garcia@yahoo.com",      phone:"(217) 555-0627", address:"288 Lakewood Blvd, Springfield, IL 62704",    vehicleType:"Trailer", vehicleMake:"Carry-On 6x12 Enclosed",       vehicleYear:"2021", paymentMethod:"Debit Card",          cardLast4:"8844", profileComplete:true, createdAt:"2025-11-17" },
+  { id:"seed-014", username:"dlewis",     password:"pass14", role:"customer", name:"Diane Lewis",       email:"dlewis@hotmail.com",      phone:"(217) 555-0512", address:"710 Birchwood Lane, Springfield, IL 62701",   vehicleType:"RV",      vehicleMake:"Thor Majestic M-28A",          vehicleYear:"2020", paymentMethod:"Credit Card",         cardLast4:"3356", profileComplete:true, createdAt:"2025-11-24" },
+  // ── 2 late-paying customers ──
+  { id:"seed-015", username:"gjohnson",   password:"pass15", role:"customer", name:"Gary Johnson",      email:"gjohnson@gmail.com",      phone:"(217) 555-0748", address:"183 Elmhurst Pkwy, Springfield, IL 62702",    vehicleType:"Boat",    vehicleMake:"Grady-White Freedom 235",      vehicleYear:"2015", paymentMethod:"Credit Card",         cardLast4:"9981", profileComplete:true, createdAt:"2025-08-15" },
+  { id:"seed-016", username:"nthomas",    password:"pass16", role:"customer", name:"Nancy Thomas",      email:"n.thomas@email.com",      phone:"(217) 555-0263", address:"924 River Bend Dr, Springfield, IL 62703",    vehicleType:"RV",      vehicleMake:"Keystone Montana 3855BR",      vehicleYear:"2017", paymentMethod:"ACH / Bank Transfer", cardLast4:"6620", profileComplete:true, createdAt:"2025-08-28" },
+];
+
+// Spot allocation — 45 total (90% of 50):
+// seed-001  James Harrison     1 spot  : 10
+// seed-002  Margaret Wallace   3 spots : R41, R42, R43
+// seed-003  Robert Taylor      2 spots : 1, 2
+// seed-004  Linda Petersen     1 spot  : 3
+// seed-005  David McIntyre     3 spots : 4, 5, 6
+// seed-006  Susan Morgan       2 spots : 7, 8
+// seed-007  Brian Foster       1 spot  : 9
+// seed-008  Karen Nguyen       3 spots : 11, 12, 13
+// seed-009  Thomas Crawford    2 spots : 14, 15
+// seed-010  Angela Robinson    1 spot  : 16
+// seed-011  Jason White        3 spots : 17, 18, 19
+// seed-012  Patricia Chang     2 spots : 20, CL21
+// seed-013  Michael Garcia     3 spots : LO11, LO12, LO13
+// seed-014  Diane Lewis        3 spots : LI12, LI13, LI14
+// seed-015  Gary Johnson       2 spots : R44, R45  ← OVERDUE 44 days
+// seed-016  Nancy Thomas       3 spots : CL22, CL23, CL24  ← OVERDUE 30 days
+//                                                            ──────────────
+//                              TOTAL   = 1+3+2+1+3+2+1+3+2+1+3+2+3+3+2+3 = 35
+// To reach 45, add more spots to existing customers:
+// seed-001  +2: LO14, LO15   → 3 total
+// seed-003  +1: CL25          → 3 total
+// seed-006  +1: LO16          → 3 total
+// seed-009  +1: LO17          → 3 total
+// seed-010  +1: LO18          → 2 total
+// seed-012  +1: R46           → 3 total
+//                              TOTAL   = 35 + 2+1+1+1+1+1 = 42... 
+// seed-014  +1: LI15          → 4 total
+// seed-007  +1: B36            → 2 total
+// seed-004  +1: B39            → 2 total
+//                              TOTAL   = 42 + 1+1+1 = 45 ✓
+
+const SEED_RENTALS = (() => {
+  const cur   = { lastPayment: "2026-02-01", nextPayment: "2026-03-01" };  // paid this month, due Mar 1
+  const late1 = { lastPayment: "2025-12-01", nextPayment: "2026-01-01" }; // 44 days overdue
+  const late2 = { lastPayment: "2025-12-15", nextPayment: "2026-01-15" }; // 30 days overdue
+
+  const r = (id, cid, spotId, dates, code, start) => ({
+    id, customerId: cid, spotId,
+    startDate: start || "2025-09-01",
+    lastPayment: dates.lastPayment,
+    nextPayment: dates.nextPayment,
+    amount: 89, gateCode: code, autoRenew: true, active: true,
+  });
+
+  return [
+    // seed-001  James Harrison — 3 spots (10, LO14, LO15)
+    r("sr-001a","seed-001","10",    cur,  "38274","2025-09-01"),
+    r("sr-001b","seed-001","LO14",  cur,  "38274","2025-09-01"),
+    r("sr-001c","seed-001","LO15",  cur,  "38274","2025-09-01"),
+
+    // seed-002  Margaret Wallace — 3 spots (R41, R42, R43)
+    r("sr-002a","seed-002","R41",   cur,  "61509","2025-10-15"),
+    r("sr-002b","seed-002","R42",   cur,  "61509","2025-10-15"),
+    r("sr-002c","seed-002","R43",   cur,  "61509","2025-10-15"),
+
+    // seed-003  Robert Taylor — 3 spots (1, 2, CL25)
+    r("sr-003a","seed-003","1",     cur,  "47201","2025-09-10"),
+    r("sr-003b","seed-003","2",     cur,  "47201","2025-09-10"),
+    r("sr-003c","seed-003","CL25",  cur,  "47201","2025-09-10"),
+
+    // seed-004  Linda Petersen — 2 spots (3, B39)
+    r("sr-004a","seed-004","3",     cur,  "83045","2025-09-18"),
+    r("sr-004b","seed-004","B39",   cur,  "83045","2025-09-18"),
+
+    // seed-005  David McIntyre — 3 spots (4, 5, 6)
+    r("sr-005a","seed-005","4",     cur,  "29318","2025-09-22"),
+    r("sr-005b","seed-005","5",     cur,  "29318","2025-09-22"),
+    r("sr-005c","seed-005","6",     cur,  "29318","2025-09-22"),
+
+    // seed-006  Susan Morgan — 3 spots (7, 8, LO16)
+    r("sr-006a","seed-006","7",     cur,  "55782","2025-10-01"),
+    r("sr-006b","seed-006","8",     cur,  "55782","2025-10-01"),
+    r("sr-006c","seed-006","LO16",  cur,  "55782","2025-10-01"),
+
+    // seed-007  Brian Foster — 3 spots (9, B36, B34)
+    r("sr-007a","seed-007","9",     cur,  "71430","2025-10-08"),
+    r("sr-007b","seed-007","B36",   cur,  "71430","2025-10-08"),
+    r("sr-007c","seed-007","B34",   cur,  "71430","2025-10-08"),
+
+    // seed-008  Karen Nguyen — 3 spots (11, 12, 13)
+    r("sr-008a","seed-008","11",    cur,  "64917","2025-10-12"),
+    r("sr-008b","seed-008","12",    cur,  "64917","2025-10-12"),
+    r("sr-008c","seed-008","13",    cur,  "64917","2025-10-12"),
+
+    // seed-009  Thomas Crawford — 3 spots (14, 15, LO17)
+    r("sr-009a","seed-009","14",    cur,  "30856","2025-10-20"),
+    r("sr-009b","seed-009","15",    cur,  "30856","2025-10-20"),
+    r("sr-009c","seed-009","LO17",  cur,  "30856","2025-10-20"),
+
+    // seed-010  Angela Robinson — 2 spots (16, LO18)
+    r("sr-010a","seed-010","16",    cur,  "92043","2025-10-28"),
+    r("sr-010b","seed-010","LO18",  cur,  "92043","2025-10-28"),
+
+    // seed-011  Jason White — 3 spots (17, 18, 19)
+    r("sr-011a","seed-011","17",    cur,  "18674","2025-11-03"),
+    r("sr-011b","seed-011","18",    cur,  "18674","2025-11-03"),
+    r("sr-011c","seed-011","19",    cur,  "18674","2025-11-03"),
+
+    // seed-012  Patricia Chang — 3 spots (20, CL21, R46)
+    r("sr-012a","seed-012","20",    cur,  "57329","2025-11-10"),
+    r("sr-012b","seed-012","CL21",  cur,  "57329","2025-11-10"),
+    r("sr-012c","seed-012","R46",   cur,  "57329","2025-11-10"),
+
+    // seed-013  Michael Garcia — 3 spots (LO11, LO12, LO13)
+    r("sr-013a","seed-013","LO11",  cur,  "43801","2025-11-17"),
+    r("sr-013b","seed-013","LO12",  cur,  "43801","2025-11-17"),
+    r("sr-013c","seed-013","LO13",  cur,  "43801","2025-11-17"),
+
+    // seed-014  Diane Lewis — 3 spots (LI12, LI13, LI15)
+    r("sr-014a","seed-014","LI12",  cur,  "76254","2025-11-24"),
+    r("sr-014b","seed-014","LI13",  cur,  "76254","2025-11-24"),
+    r("sr-014c","seed-014","LI15",  cur,  "76254","2025-11-24"),
+
+    // seed-015  Gary Johnson — 2 spots (R44, R45) — OVERDUE 44 days
+    r("sr-015a","seed-015","R44",  late1, "88120","2025-08-15"),
+    r("sr-015b","seed-015","R45",  late1, "88120","2025-08-15"),
+
+    // seed-016  Nancy Thomas — 3 spots (CL22, CL23, CL24) — OVERDUE 30 days
+    r("sr-016a","seed-016","CL22", late2, "35697","2025-08-28"),
+    r("sr-016b","seed-016","CL23", late2, "35697","2025-08-28"),
+    r("sr-016c","seed-016","CL24", late2, "35697","2025-08-28"),
+  ];
+  // Count: 3+3+3+2+3+3+2+3+3+2+3+3+3+3+2+3 = 45 ✓
+})();
+
+const SEED_VERSION = "v5";
+
+function loadWithSeed(key, seedData) {
+  try {
+    const versionKey = key + "_ver";
+    const storedVersion = localStorage.getItem(versionKey);
+    if (storedVersion !== SEED_VERSION) {
+      localStorage.removeItem(key);
+      localStorage.setItem(versionKey, SEED_VERSION);
+      return seedData;
+    }
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const stored = JSON.parse(raw);
+      const existing = new Set(stored.map(s => s.id));
+      const missing = seedData.filter(s => !existing.has(s.id));
+      return missing.length > 0 ? [...missing, ...stored] : stored;
+    }
+    return seedData;
+  } catch { return seedData; }
+}
+
+// ═══════════════════════════════════════════════════════════
+// MAIN APP
+// ═══════════════════════════════════════════════════════════
+
+export default function App() {
+  const [customers, setCustomers] = useState(() => loadWithSeed("uste_customers", SEED_CUSTOMERS));
+  const [rentals, setRentals] = useState(() => loadWithSeed("uste_rentals", SEED_RENTALS));
+  const [gateOpen, setGateOpen] = useState(false);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [screen, setScreen] = useState("dashboard");
+
+  useEffect(() => { saveState("uste_customers", customers); }, [customers]);
+  useEffect(() => { saveState("uste_rentals", rentals); }, [rentals]);
+
+  const handleLogin = useCallback((user) => {
+    setCurrentUser(user);
+    if (user.role === "admin") {
+      setScreen("dashboard");
+    } else {
+      const c = customers.find(cu => cu.id === user.id) || user;
+      setScreen(c.profileComplete ? "myaccount" : "profile");
+    }
+  }, [customers]);
+
+  const handleLogout = () => {
+    setCurrentUser(null);
+    setScreen("dashboard");
+  };
+
+  const handleProfileComplete = (profileData) => {
+    setCustomers(prev => prev.map(c =>
+      c.id === currentUser.id ? { ...c, ...profileData, profileComplete: true } : c
+    ));
+    setCurrentUser(prev => ({ ...prev, ...profileData, profileComplete: true }));
+    setScreen("selectspot");
+  };
+
+  const handlePurchase = (newRentals) => {
+    setRentals(prev => [...prev, ...newRentals]);
+    setScreen("myaccount");
+  };
+
+  const setRentalsPersisted = useCallback((fn) => {
+    setRentals(fn);
+  }, []);
+
+  const setCustomersPersisted = useCallback((fn) => {
+    setCustomers(fn);
+  }, []);
+
+  const isAdmin = currentUser?.role === "admin";
+
+  // ── Pre-auth flow: home → login ──
+  const [appView, setAppView] = useState("home"); // "home" | "login" | "admin-login"
+
+  if (!currentUser) {
+    return (
+      <>
+        <style>{styles}</style>
+        {appView === "home"
+          ? <HomePage
+              onGetStarted={() => setAppView("login")}
+              onAdminLogin={() => setAppView("admin-login")}
+            />
+          : appView === "login"
+          ? <PublicLoginScreen
+              customers={customers}
+              setCustomers={setCustomersPersisted}
+              onLogin={handleLogin}
+              onBack={() => setAppView("home")}
+            />
+          : <LoginScreen
+              customers={customers}
+              setCustomers={setCustomersPersisted}
+              onLogin={handleLogin}
+            />
+        }
+      </>
+    );
+  }
+
+  const adminNavItems = [
+    { id: "dashboard",  icon: "📊", label: "Dashboard" },
+    { id: "customers",  icon: "👥", label: "Customers" },
+    { id: "payments",   icon: "💳", label: "Payment Queue" },
+    { id: "gate",       icon: "🔑", label: "Gate Control" },
+    { id: "lot",        icon: "🗺️", label: "Lot View" },
+    { id: "financials", icon: "💰", label: "Financials" },
+  ];
+
+  const customerNavItems = [
+    { id: "myaccount", icon: "🏠", label: "My Account" },
+    { id: "selectspot", icon: "📍", label: "Select Spot" },
+    { id: "profile", icon: "👤", label: "My Profile" },
+  ];
+
+  const navItems = isAdmin ? adminNavItems : customerNavItems;
+
+  const curCustomer = currentUser.role === "customer"
+    ? (customers.find(c => c.id === currentUser.id) || currentUser)
+    : null;
+
+  return (
+    <>
+      <style>{styles}</style>
+      <div className="app">
+        {/* Header */}
+        <div className="header">
+          <div>
+            <div className="logo">U-Store Express</div>
+            <span style={{ fontFamily: "DM Sans", fontSize: "0.7rem", color: "var(--text-dim)", letterSpacing: "1px", display: "block", marginTop: "-4px" }}>OUTDOOR STORAGE MANAGEMENT</span>
+          </div>
+          <div className="header-right">
+            {isAdmin && (
+              <div style={{ fontSize: "0.8rem", color: "var(--text-dim)" }}>
+                Gate: <span style={{ color: gateOpen ? "var(--green)" : "var(--red)", fontWeight: 600 }}>{gateOpen ? "OPEN" : "CLOSED"}</span>
+              </div>
+            )}
+            <div className="user-badge">
+              <span>{currentUser.name || currentUser.username}</span>
+              <span className={`role ${isAdmin ? "" : "customer"}`}>{isAdmin ? "Admin" : "Customer"}</span>
+            </div>
+            <button className="btn btn-secondary btn-sm" onClick={handleLogout}>Sign Out</button>
+          </div>
+        </div>
+
+        <div className="main">
+          {/* Sidebar */}
+          <div className="sidebar">
+            {navItems.map(item => (
+              <div key={item.id} className={`nav-item ${screen === item.id ? "active" : ""}`}
+                onClick={() => setScreen(item.id)}>
+                <span className="nav-icon">{item.icon}</span>
+                {item.label}
+              </div>
+            ))}
+          </div>
+
+          {/* Content */}
+          <div className="content">
+            {/* ADMIN SCREENS */}
+            {isAdmin && screen === "dashboard"  && <AdminDashboard customers={customers} rentals={rentals} onNavigate={setScreen} />}
+            {isAdmin && screen === "customers"  && <AdminCustomers customers={customers} setCustomers={setCustomersPersisted} rentals={rentals} setRentals={setRentalsPersisted} allCodes={[]} />}
+            {isAdmin && screen === "payments"   && <AdminPayments customers={customers} rentals={rentals} setRentals={setRentalsPersisted} />}
+            {isAdmin && screen === "gate"       && <AdminGate rentals={rentals} customers={customers} gateOpen={gateOpen} setGateOpen={setGateOpen} />}
+            {isAdmin && screen === "lot"        && <AdminLotView rentals={rentals} customers={customers} />}
+            {isAdmin && screen === "financials" && <AdminFinancials customers={customers} rentals={rentals} />}
+
+            {/* CUSTOMER SCREENS */}
+            {!isAdmin && screen === "profile" && curCustomer && (
+              <CustomerProfile customer={curCustomer} onComplete={handleProfileComplete} />
+            )}
+            {!isAdmin && screen === "selectspot" && curCustomer && (
+              <StorageLot customer={curCustomer} rentals={rentals} onPurchase={handlePurchase} />
+            )}
+            {!isAdmin && screen === "myaccount" && curCustomer && (
+              <CustomerAccount customer={curCustomer} rentals={rentals} setRentals={setRentalsPersisted} />
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+    // Render the app
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
