@@ -1,4 +1,19 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>U-Store Express</title>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useEffect,useCallback,useRef}=React;
+
 
 // ═══════════════════════════════════════════════════════════
 // QR CODE GENERATOR — pure JS, no external dependency
@@ -3008,7 +3023,7 @@ function PublicLoginScreen({ customers, setCustomers, onLogin, onBack }) {
 // ═══════════════════════════════════════════════════════════
 // INTERNAL LOGIN SCREEN — admin + customer, used for direct app access
 // ═══════════════════════════════════════════════════════════
-function LoginScreen({ customers, setCustomers, onLogin }) {
+function LoginScreen({ customers, setCustomers, onLogin, onBack }) {
   const [tab, setTab] = useState("customer");
   const [form, setForm] = useState({ username: "", password: "" });
   const [regForm, setRegForm] = useState({ username: "", password: "", confirm: "" });
@@ -3054,6 +3069,21 @@ function LoginScreen({ customers, setCustomers, onLogin }) {
     <div className="login-screen">
       <div className="login-bg-pattern" />
       <div className="login-card">
+        {/* Back to homepage button */}
+        {onBack && (
+          <button
+            onClick={onBack}
+            style={{
+              position: "absolute", top: "1.25rem", left: "1.25rem",
+              background: "none", border: "none", color: "var(--text-dim)",
+              cursor: "pointer", fontSize: "0.82rem", display: "flex",
+              alignItems: "center", gap: "0.3rem", padding: 0,
+            }}
+          >
+            ← Home
+          </button>
+        )}
+
         <div className="login-logo">U-Store Express</div>
         <div className="login-subtitle">OUTDOOR STORAGE FOR BOATS, TRAILERS & RVs</div>
 
@@ -3282,7 +3312,7 @@ function loadWithSeed(key, seedData) {
 // MAIN APP
 // ═══════════════════════════════════════════════════════════
 
-export default function App() {
+function App() {
   const [customers, setCustomers] = useState(() => loadWithSeed("uste_customers", SEED_CUSTOMERS));
   const [rentals, setRentals] = useState(() => loadWithSeed("uste_rentals", SEED_RENTALS));
   const [gateOpen, setGateOpen] = useState(false);
@@ -3353,6 +3383,7 @@ export default function App() {
               customers={customers}
               setCustomers={setCustomersPersisted}
               onLogin={handleLogin}
+              onBack={() => setAppView("home")}
             />
         }
       </>
@@ -3442,3 +3473,7 @@ export default function App() {
     </>
   );
 }
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
